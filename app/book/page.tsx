@@ -4,8 +4,9 @@ import { cookies } from "next/headers";
 import { Book } from "@/components/Book";
 import { Icon, PATHS } from "@/components/Icons";
 import { Sky } from "@/components/Sky";
-import { calendlyReady, latest, widgetLink } from "@/lib/calendly";
-import { clearBooking, setStatus, type LeadRecord } from "@/lib/lead";
+import { calendlyReady, widgetLink } from "@/lib/calendly";
+import { syncLead } from "@/lib/changes";
+import type { LeadRecord } from "@/lib/lead";
 import { visitLead, visitToken } from "@/lib/visit";
 import "./book.css";
 
@@ -13,13 +14,7 @@ export const metadata: Metadata = { title: "Book your report call | Invictus Glo
 
 /** The visitor may have moved or cancelled the call in Calendly since we last looked. */
 async function upToDate(record: LeadRecord | null): Promise<LeadRecord | null> {
-  if (!record?.booking || !calendlyReady()) return record;
-  try {
-    const booking = await latest(record.booking.invitee);
-    return booking ? await setStatus(record, "booked", { booking }) : await clearBooking(record);
-  } catch {
-    return record;
-  }
+  return record?.booking ? syncLead(record.id).catch(() => record) : record;
 }
 
 function words(r: LeadRecord | null): { title: React.ReactNode; body: string } {

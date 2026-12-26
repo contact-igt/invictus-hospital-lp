@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { normaliseSite } from "@/lib/audit";
 import { readAds, readDetails, text } from "@/lib/details";
-import { createLead, setStatus } from "@/lib/lead";
+import { askedOnWhatsapp, createLead } from "@/lib/lead";
 import { ipOf, limiter } from "@/lib/limit";
 import { newId } from "@/lib/store";
 import { startVisit, visitCookie, visitLead, visitToken } from "@/lib/visit";
@@ -14,7 +14,7 @@ export async function POST(req: Request) {
   const body: Record<string, unknown> = Object(await req.json().catch(() => null));
   if (body.asked === true) {
     const record = await visitLead(visitToken(req.headers.get("cookie")));
-    if (record) await setStatus(record, "asked_whatsapp");
+    if (record) await askedOnWhatsapp(record.id);
     return NextResponse.json({ ok: !!record });
   }
   if (text(body.company_fax, 50)) return NextResponse.json({ error: "Please fill in the form again." }, { status: 400 });

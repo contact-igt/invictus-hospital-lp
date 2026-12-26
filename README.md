@@ -7,7 +7,7 @@ A landing page and an automatic website checker for hospitals, real estate, e-co
 | `/` | The landing page and the free check |
 | `/packages` | Packages side by side. Not linked from the landing page |
 | `/book` | Books the report call in Calendly |
-| `/admin` | The admin panel, behind a login. Opens `/team`: numbers, leads and appointments |
+| `/admin` | The admin panel, behind a login. Opens `/team`: today, leads, calls, results and settings |
 | `/team/report/…` | The slides for one call. Use the arrow keys |
 
 Add `?industry=` to the address of `/` or `/packages` to open on one industry: `health`, `estate`, `shop`, `edu`, `fit`, `food` or `other`. Prices show for `health` only.
@@ -23,7 +23,7 @@ A visitor enters a website address. The checker reads up to 40 public pages and 
 3. Copy the settings from `.env.example` into Vercel's environment variables.
 4. Set at least one place for leads to go:
    - `LEAD_WEBHOOK_URL`: receives the lead, the report and a ready-to-send message as JSON. A booking or a WhatsApp tap sends the same `leadId` again with `event: "updated"`, so update that row in place of adding one.
-   - `RESEND_API_KEY` and `LEAD_EMAIL_TO`: emails you each new lead, and again when it books, asks on WhatsApp or cancels. Without your own domain in Resend, emails reach only the address your Resend account uses. Use **Send a test email** in the admin panel to check it.
+   - `RESEND_API_KEY` and `LEAD_EMAIL_TO`: emails you each new lead, and each call that is booked, moved or cancelled. Without your own domain in Resend, emails reach only the address your Resend account uses. Use **Send a test email** in the panel’s Settings to check it.
 5. Set the Calendly settings and `TEAM_PASSWORD`.
 6. Confirm that `NEXT_PUBLIC_WHATSAPP` is a number that is on WhatsApp.
 7. Run a check on your own website, book a call, and confirm both arrive before starting ads.
@@ -38,13 +38,41 @@ Calendly's Free plan allows 5 bookings a day this way.
 
 ## Admin panel
 
-- **Dashboard:** leads, booked calls, industries, ad sources and the most common problems, for 7, 30 or 90 days.
-- **Leads:** search every lead, then open one for its contact details, full findings and whether its email reached you.
-- **Appointments:** calls coming up, past and cancelled. It asks Calendly for changes when you open the page. Only calls booked through this website appear.
+- **Today:** who to call back first, and the next calls.
+- **Leads:** every lead there ever was. Filter by status, spam or when it came in, search, add by hand, download what the filters show. Each lead has its stage, call, findings, message, notes and history.
+- **Calls:** a week calendar and a list. Click a call to move or cancel it, or a free slot to add one.
+- **Results:** leads, calls, clients and money won, for 7, 30 or 90 days, or all time. Spam isn’t counted.
+- **Settings:** connections, emails, team, call hours and days off.
+
+Everyone signs in with the same password, then picks their name. History shows the name they picked, so it is a record for a team that trusts each other, not proof.
+
+### How a change to a call works
+
+1. It is held for 6 seconds, while "Undo" shows. Nothing is sent before that.
+2. For a call booked in Calendly, the new time is booked first and the old one cancelled after. If the old one can't be cancelled, the call shows a warning and "Try again".
+3. You get one email. Clients get no email from this website. The panel opens WhatsApp with the message, and a person sends it.
+4. Calls added by hand are not put in Calendly. They go to Google Calendar, if it is connected. Calendly adds its own calls to the calendar.
+
+### Google Calendar
+
+1. In [Google Cloud](https://console.cloud.google.com), signed in with the account whose calendar it is, create a project and enable the Google Calendar API.
+2. Under Google Auth Platform, set the audience to Internal.
+3. Create a client of the type Web application. Add `<SITE_URL>/api/google/callback` as an authorized redirect URI. Add one for each place it runs, such as `http://localhost:3000/api/google/callback`.
+4. Put the two keys in `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET`, restart, then press Connect in Settings.
+
+The connection is saved encrypted. Changing `GOOGLE_CLIENT_SECRET` ends it, so connect again after that.
+
+### Calendly changes at once
+
+Once the site is online, press **Show Calendly changes at once** in Settings. Until then the panel asks Calendly when someone opens it.
+
+### Morning email
+
+`vercel.json` starts it once a day at 4:00 UTC, which is 9:30 am in India. On Vercel's Hobby plan it can arrive any time up to 10:29 am. It needs `CRON_SECRET`.
 
 ## Before a call
 
-Open **Slides** from the lead or the appointment. Under the slides, open **Prepare** to add the price and the "after" picture. Until you do, the slides say "Add price" and "Add the “after” picture".
+Open **Slides** from the lead or the next call. Under the slides, open **Prepare** to add the price and the "after" picture. Until you do, the slides say "Add price" and "Add the “after” picture".
 
 ## Use it for prospecting
 
@@ -63,7 +91,7 @@ Open **Slides** from the lead or the appointment. Under the slides, open **Prepa
 - It can't judge spelling, medical facts, testimonials or design, and it doesn't submit forms.
 - Some websites block automatic checks or draw their pages by script. The report says so when it notices.
 - Wording is flagged for review. It is not a ruling on NMC compliance.
-- Checks, bookings and prices are deleted after 90 days.
+- Leads are never deleted, with their report, calls and price. To delete one for someone who asks, remove it from the database by hand: the key `lead-<id>`, `after-<id>`, and the field `<id>` in `lead-rows`.
 - The limit of 5 checks an hour per visitor is kept by each server on its own. Add a shared limit, such as Vercel Firewall, before spending heavily on ads.
 
 ## Develop
@@ -73,6 +101,8 @@ Open **Slides** from the lead or the appointment. Under the slides, open **Prepa
 
 To try booking without making a real one, run `npx tsx test/calendly.ts 4010` and set `CALENDLY_API_URL=http://127.0.0.1:4010`, with any words as the token and event type.
 
-Styles are plain CSS in `app/globals.css`, `app/book/book.css` and `app/team/team.css`. Checks are in `lib/audit.ts`, and the ones for a single industry are in `lib/industry-checks.ts`.
+For Google Calendar, run `npx tsx test/google.ts 4020` and set `GOOGLE_ACCOUNTS_URL`, `GOOGLE_OAUTH_URL` and `GOOGLE_API_URL` to `http://127.0.0.1:4020`. For emails, `RESEND_API_URL` does the same.
+
+Styles are plain CSS in `app/globals.css`, `app/book/book.css`, `app/team/team.css` and `app/team/admin.css`. The panel's screens are in `components/panel/`, its rules in `lib/crm.ts` and `lib/changes.ts`. Checks are in `lib/audit.ts`, and the ones for a single industry are in `lib/industry-checks.ts`.
 
 The approved design is in `design/`. Its pictures now live in `public/images`, and `design/images` links to them.

@@ -2,6 +2,7 @@
 import { createHmac, scryptSync, timingSafeEqual } from "node:crypto";
 
 export const TEAM_COOKIE = "invictus_team";
+export const ME_COOKIE = "invictus_me";
 export const TEAM_HOURS = 12;
 export const teamReady = () => (process.env.TEAM_PASSWORD ?? "").length >= 10;
 
@@ -28,4 +29,6 @@ export function sessionOk(cookie: string | undefined, now = Date.now()): boolean
   return !!mark && /^\d{13}$/.test(until) && Number(until) > now && same(mark, sign(until));
 }
 /** Only pages inside /team, so the login can't be used to send someone to another website. */
-export const safeNext = (v: unknown) => (typeof v === "string" && /^\/team\/(?:leads|appointments|(?:report|lead)\/[\w-]{1,80})$/.test(v) ? v : "/team");
+export const safeNext = (v: unknown) => (typeof v === "string" && /^\/team\/(?:leads|calls|results|settings|(?:report|lead)\/[\w-]{1,80})$/.test(v) ? v : "/team");
+/** For routes: is this request signed in? */
+export const signedIn = (req: Request) => sessionOk(req.headers.get("cookie")?.match(new RegExp(`(?:^|;\\s*)${TEAM_COOKIE}=([^;]+)`))?.[1]);

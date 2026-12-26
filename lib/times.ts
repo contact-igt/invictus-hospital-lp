@@ -47,3 +47,22 @@ export function calendarFile(o: { id: string; start: string; end: string; meet: 
     ...(o.meet ? ["LOCATION:Google Meet"] : []), "END:VEVENT", "END:VCALENDAR", "",
   ].join("\r\n");
 }
+
+// ---- Days in the panel. A day is written 2027-01-05 and always means the day in India.
+export const addDays = (day: string, n: number) => new Date(Date.parse(`${day}T00:00:00Z`) + n * 86_400_000).toISOString().slice(0, 10);
+/** 0 is Sunday. */
+export const weekday = (day: string) => new Date(`${day}T00:00:00Z`).getUTCDay();
+export const mondayOf = (day: string) => addDays(day, -((weekday(day) + 6) % 7));
+/** India time on a day, kept in UTC. */
+export const istTime = (day: string, hhmm: string) => new Date(`${day}T${hhmm}:00+05:30`).toISOString();
+export const isDay = (v: unknown): v is string => typeof v === "string" && /^20\d\d-\d\d-\d\d$/.test(v) && !Number.isNaN(Date.parse(v)) && addDays(v, 0) === v;
+/** 15:30 */
+export const hhmmOf = (iso: string) => {
+  const p = parts(iso, CHENNAI, { hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
+  return `${p.hour}:${p.minute}`;
+};
+/** Mon 28 Dec, 11:30 am */
+export const shortTime = (iso: string) => {
+  const p = parts(iso, CHENNAI, { weekday: "short", day: "numeric", month: "short" });
+  return `${p.weekday} ${p.day} ${p.month.slice(0, 3)}, ${clock(iso)}`;
+};

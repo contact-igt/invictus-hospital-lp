@@ -1,9 +1,9 @@
 import { NextResponse } from "next/server";
-import { book, calendlyReady, CalendlyError, freeTimes, latest, zoneOr } from "@/lib/calendly";
+import { book, calendlyReady, CalendlyError, freeTimes, zoneOr } from "@/lib/calendly";
 import { text } from "@/lib/details";
-import { setStatus, type Booking } from "@/lib/lead";
+import { visitorBookedElsewhere, visitorBooks, visitorCant } from "@/lib/changes";
+import type { Booking } from "@/lib/lead";
 import { ipOf, limiter } from "@/lib/limit";
-import { once } from "@/lib/store";
 import { addMonths, dayKey, isMonth } from "@/lib/times";
 import { visitLead, visitToken } from "@/lib/visit";
 
@@ -23,7 +23,8 @@ export async function GET(req: Request) {
   if (!calendlyReady()) return say({ error: "down" }, 503);
   if (lookingTooMuch(ipOf(req.headers))) return say({ error: "down" }, 429);
   try {
-    return say({ times: await freeTimes(month) });
+    const [times, cant] = await Promise.all([freeTimes(month), visitorCant()]);
+    return say({ times: times.filter((t) => !cant(t)) });
   } catch (e) {
     console.error("Free times", e instanceof Error ? e.message : e);
     return say({ error: "down" }, 502);
@@ -38,8 +39,7 @@ export async function POST(req: Request) {
 
   // The visitor finished in Calendly's own widget. Read the time from Calendly when we can.
   if (typeof body.widget === "string") {
-    const booking = calendlyReady() ? await latest(body.widget).catch(() => null) : null;
-    await setStatus(record, "booked", booking ? { booking } : {});
+    const booking = await visitorBookedElsewhere(record.id, body.widget);
     return say({ booked: booking ? forVisitor(booking) : null });
   }
 
@@ -47,15 +47,11 @@ export async function POST(req: Request) {
   if (!/^\d{4}-\d\d-\d\dT\d\d:\d\d:00\.000Z$/.test(start) || !(Date.parse(start) > Date.now())) return say({ error: "Pick a time first." }, 400);
   const note = typeof body.note === "string" ? body.note.trim().slice(0, 500) : "";
   try {
-    const result = await once(`lock-${record.id}`, async () => {
-      const now = (await visitLead(token)) ?? record;
-      if (now.booking) return now.booking; // already booked in another tab
-      const booking = await book(now, start, note, zoneOr(body.zone));
-      await setStatus(now, "booked", { booking, note: note || undefined });
-      return booking;
-    });
-    if (result === "busy") return say({ error: "busy" }, 409);
-    return say({ booked: forVisitor(result) });
+    const booking = await visitorBooks(record.id, async (r) => {
+      if ((await visitorCant())(start)) throw new CalendlyError("taken", "The team has that time");
+      return book(r, start, note, zoneOr(body.zone));
+    }, note);
+    return booking ? say({ booked: forVisitor(booking) }) : say({ error: "down" }, 502);
   } catch (e) {
     console.error("Booking", e instanceof Error ? e.message : e);
     const kind = e instanceof CalendlyError ? e.kind : "down";

@@ -6,8 +6,8 @@ import { Icon, PATHS } from "@/components/Icons";
 import { RealPicture } from "@/components/RealPicture";
 import { Sky } from "@/components/Sky";
 import { short } from "@/lib/audit";
-import { calendlyReady, latest } from "@/lib/calendly";
-import { readLead, setStatus } from "@/lib/lead";
+import { syncLead } from "@/lib/changes";
+import { readLead } from "@/lib/lead";
 import { PACKAGES, priceFor } from "@/lib/packages";
 import { attention, plan, visitorPath, wordsFor } from "@/lib/report-words";
 import { read } from "@/lib/store";
@@ -22,15 +22,12 @@ const places = (urls: string[]) => `${urls.length ? page(urls[0]) : "Homepage"}$
 export default async function Page({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
   await teamOnly(`/team/report/${id}`);
-  let r = await readLead(id);
+  const r = (await syncLead(id).catch(() => null)) ?? (await readLead(id));
   if (!r) notFound();
-  if (r.booking && calendlyReady()) {
-    const now = await latest(r.booking.invitee).catch(() => null);
-    if (now) r = await setStatus(r, "booked", { booking: now });
-  }
   const hasAfter = !!(await read<string>(`after-${id}`));
   const { lead, report } = r;
-  const host = new URL(report?.site ?? lead.website).host;
+  const site = report?.site ?? lead.website;
+  const host = site ? new URL(site).host : lead.hospital;
   const findings = report?.findings ?? [];
   const fix = findings.filter((f) => f.level === "fix");
   const review = findings.length - fix.length;
@@ -86,7 +83,7 @@ export default async function Page({ params }: { params: Promise<{ id: string }>
     <section key="after">
       <h2>The same page, <em>fixed</em></h2>
       <div className="sl-two">
-        <div>{picture(-1, report?.site ?? lead.website)}<p>Today</p></div>
+        <div>{site ? picture(-1, site) : <Frame label={lead.hospital}><div className="no-pic"><b>No website yet</b></div></Frame>}<p>Today</p></div>
         <div>
           <Frame label="New design">{hasAfter ? <RealPicture src={`/api/team/picture?id=${id}&n=after`} url="" alt="The same page, fixed" /> : <div className="no-pic"><b>Add the “after” picture</b><span>Use the button under the slide</span></div>}</Frame>
           <p>After</p>

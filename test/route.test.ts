@@ -12,8 +12,9 @@ import { POST as leadRoute } from "../app/api/lead/route";
 import type { Finding, Report } from "../lib/audit";
 import { forgetTimes, latest } from "../lib/calendly";
 import { emailTest } from "../lib/email";
-import { leadRows, readLead, type LeadRow } from "../lib/lead";
-import { calls, freshRows, numbers, search } from "../lib/panel";
+import { leadRows, readLead } from "../lib/lead";
+import { syncLead } from "../lib/changes";
+import { pace, quiet } from "../lib/later";
 import { newSession, passwordOk, safeNext, sessionOk } from "../lib/team";
 import { addMonths, clock, dayKey, fullTime, monthDays } from "../lib/times";
 import { plan, rupees, visitorPath, WORDS } from "../lib/report-words";
@@ -27,6 +28,7 @@ const hookUrl = () => `http://127.0.0.1:${(hook.address() as AddressInfo).port}/
 
 before(async () => {
   process.env.DATA_DIR = folder;
+  pace.retry = [1, 1];
   process.env.AUDIT_ALLOW_PRIVATE = "1";
   hook = http.createServer((req, res) => {
     let body = "";
@@ -54,7 +56,7 @@ after(() => {
 
 let visitor = 0;
 const post = (route: (r: Request) => Promise<Response>, body: unknown, cookie = "") =>
-  route(new Request("http://localhost/api", { method: "POST", body: JSON.stringify(body), headers: { cookie, "x-forwarded-for": `10.0.0.${++visitor}` } }));
+  route(new Request("http://localhost/api", { method: "POST", body: JSON.stringify(body), headers: { cookie, "x-forwarded-for": `10.0.0.${++visitor}` } })).then(async (r) => (await quiet(), r));
 const lead = { name: "Asha", hospital: "City Care", email: "asha@example.com", phone: "98765 43210", website: "example.com", industry: "health", consent: true };
 const cookieOf = (res: Response) => res.headers.get("set-cookie")!.split(";")[0];
 async function run(extra: object = {}) {
@@ -132,7 +134,7 @@ test("booking: confirmed by Calendly, saved on the same lead, and never booked t
   const file = await calendar(new Request("http://localhost/x", { headers: { cookie } }));
   assert.match(await file.text(), new RegExp(`DTSTART:${start.replace(/[-:]|\.000/g, "")}`));
   // Moved or cancelled in Calendly
-  const uri = "https://api.calendly.com/scheduled_events/ev1/invitees/in1";
+  const uri = (await readLead(got[0].leadId))!.booking!.invitee;
   const moved = "2030-01-07T06:00:00.000Z";
   calendly.move(moved);
   assert.equal((await latest(uri))?.start, moved);
@@ -191,6 +193,7 @@ test("team login", () => {
   delete process.env.TEAM_PASSWORD;
   assert.equal(safeNext("/team/report/abc-1"), "/team/report/abc-1");
   assert.equal(safeNext("/team/leads"), "/team/leads");
+  assert.equal(safeNext("/team/settings"), "/team/settings");
   for (const v of ["https://evil.example", "//evil.example", "/team/report/../../x", null]) assert.equal(safeNext(v), "/team");
 });
 
@@ -250,30 +253,6 @@ test("every new lead is emailed once, and a failed email is noted on the lead", 
   }
 });
 
-test("dashboard numbers, search and appointments", async () => {
-  const now = Date.parse("2027-01-10T06:00:00Z");
-  const row = (id: string, createdAt: string, more: object = {}, details: object = {}) => ({ id, createdAt, status: "no_booking", problems: ["title", "title"], lead: { ...lead, industry_other: "", utm_source: "", fbclid: "", ...details }, ...more }) as unknown as LeadRow;
-  const booking = (start: string) => ({ status: "booked", booking: { start, end: new Date(Date.parse(start) + 1_800_000).toISOString() } });
-  const all = [
-    row("a", "2027-01-09T19:00:00Z", booking("2027-01-11T06:00:00Z")), // already the 10th in Chennai
-    row("b", "2027-01-05T06:00:00Z", booking("2027-01-08T06:00:00Z"), { industry: "food", utm_source: "google", hospital: "Dosa House" }),
-    row("c", "2027-01-05T07:00:00Z", { status: "asked_whatsapp" }, { fbclid: "x" }),
-    row("d", "2026-12-20T06:00:00Z", { cancelled: "2026-12-22T06:00:00Z" }),
-  ];
-  const week = numbers(all, 7, now);
-  assert.deepEqual([week.leads, week.booked, week.rate, week.whatsapp, week.today, week.time.length], [3, 2, 67, 1, 1, 7]);
-  assert.deepEqual(week.time.map((t) => t.value), [0, 2, 0, 0, 0, 0, 1]);
-  assert.equal(week.sources.length, 3);
-  assert.equal(week.problems[0].value, 3);
-  const quarter = numbers(all, 90, now);
-  assert.equal(quarter.time.reduce((n, t) => n + t.value, 0), 4);
-  assert.equal(numbers([], 30, now).rate, null);
-  assert.deepEqual(search(all, { text: "dosa asha", status: "", industry: "" }).map((r) => r.id), ["b"]);
-  assert.deepEqual(search(all, { text: "", status: "cancelled", industry: "" }).map((r) => r.id), ["d"]);
-  const c = calls(all, now);
-  assert.deepEqual([c.upcoming, c.past, c.cancelled].map((l) => l.map((r) => r.id).join()), ["a", "b", "d"]);
-});
-
 test("a call cancelled in Calendly moves to cancelled, and can be booked again", async () => {
   const { cookie } = await run();
   const start = await freeTime(6);
@@ -281,21 +260,22 @@ test("a call cancelled in Calendly moves to cancelled, and can be booked again",
   const id = got[0].leadId;
   assert.equal((await readLead(id))?.status, "booked");
   calendly.cancel();
-  const { rows } = await freshRows();
-  const row = rows.find((r) => r.id === id)!;
+  await syncLead(id);
+  const row = (await leadRows()).find((r) => r.id === id)!;
   assert.deepEqual([row.status, row.booking, row.cancelled], ["no_booking", undefined, start]);
   await post(book, { start: await freeTime(7) }, cookie);
   assert.deepEqual([(await readLead(id))?.status, (await readLead(id))?.cancelled], ["booked", undefined]);
 });
 
 test("leads are kept in the online database when it is set", async () => {
-  const text = new Map<string, string>(), rows = new Map<string, string>();
+  const text = new Map<string, string>(), rows = new Map<string, string>(), sets: string[][] = [];
   const db = http.createServer((req, res) => {
     let body = "";
     req.on("data", (c) => (body += c)).on("end", () => {
-      const [name, a, b, c] = JSON.parse(body) as string[];
+      const args = JSON.parse(body) as string[], [name, a, b, c] = args;
+      if (name === "SET" && a.startsWith("lead-")) sets.push(args);
       const run: Record<string, () => unknown> = {
-        SET: () => (text.set(a, b), "OK"), GET: () => text.get(a) ?? null, DEL: () => +text.delete(a),
+        SET: () => (c === "NX" && text.has(a) ? null : (text.set(a, b), "OK")), GET: () => text.get(a) ?? null, DEL: () => +text.delete(a),
         HSET: () => (rows.set(b, c), 1), HVALS: () => [...rows.values()], HDEL: () => +rows.delete(b),
       };
       res.end(JSON.stringify({ result: run[name]() }));
@@ -306,9 +286,9 @@ test("leads are kept in the online database when it is set", async () => {
   try {
     const res = await post(leadRoute, lead);
     await post(leadRoute, { asked: true }, cookieOf(res));
+    await quiet();
     assert.deepEqual((await leadRows()).map((r) => r.status), ["asked_whatsapp"]);
-    assert.equal((await leadRows(Date.now() + 91 * 86_400_000)).length, 0);
-    assert.equal(rows.size, 0, "leads older than 90 days are removed");
+    assert.ok(sets.length && sets.every((args) => !args.includes("EX")), "a lead is saved without an end date");
   } finally {
     db.close();
     delete process.env.KV_REST_API_URL;

@@ -1,90 +1,92 @@
 import { toMessage, type Report } from "./audit";
-import type { AD_FIELDS, Details } from "./details";
+import { statusOf, tidy, topProblems, upgrade, type Crm, type Entry, type Lead, type Row } from "./crm";
 import { emailLead, emailReady, type EmailResult } from "./email";
-import { allRows, dropRows, newId, read, saveRow, write } from "./store";
-import { fullTime } from "./times";
+import { panelSettings } from "./settings";
+import { allRows, inTurn, newId, read, saveRow, write } from "./store";
 
-export type Lead = Details & Record<(typeof AD_FIELDS)[number], string>;
-export type Status = "no_booking" | "asked_whatsapp" | "booked";
-export type Booking = { start: string; end: string; invitee: string; event: string; reschedule: string; meet: boolean };
-export type LeadRecord = {
-  id: string;
-  createdAt: string;
-  lead: Lead;
+export type { Booking, Lead, Row as LeadRow, Status } from "./crm";
+export type LeadRecord = Crm & {
   report: Report | null;
   problem?: string;
-  status: Status;
-  /** Missing times mean the visitor booked in Calendly's own widget and we couldn't read the time. */
-  booking?: Booking;
-  note?: string;
   /** Added by the team before the call. */
   price?: string;
-  /** The time of a call the visitor cancelled in Calendly. */
-  cancelled?: string;
   /** What happened to the email about this new lead. Missing when email isn't set up. */
   email?: EmailResult;
 };
 
 /** The short version shown in the team's lists and charts. */
-export type LeadRow = Pick<LeadRecord, "id" | "createdAt" | "status" | "booking" | "note" | "price" | "cancelled" | "email"> & { lead: Lead; checked: boolean; fix: number; review: number; problems: string[] };
-export const toRow = (r: LeadRecord): LeadRow => {
-  const { id, createdAt, status, booking, note, price, cancelled, email, lead, report } = r;
+export const toRow = ({ report, problem: _, ...r }: LeadRecord): Row => {
   const problems = report?.findings.map((f) => f.id) ?? [];
   const fix = report?.findings.filter((f) => f.level === "fix").length ?? 0;
-  return { id, createdAt, status, booking, note, price, cancelled, email, lead, checked: !!report, fix, review: problems.length - fix, problems };
+  return { ...upgrade(r), checked: !!report, fix, review: problems.length - fix, problems, found: topProblems(report?.findings) };
 };
 
-const DAYS = 90;
+/** Saves the whole lead, for good. Call it only inside `change`, or for a lead nobody else has seen yet. */
 async function keep(r: LeadRecord): Promise<boolean> {
-  const [kept] = await Promise.all([write(`lead-${r.id}`, r, DAYS * 86_400), saveRow(r.id, toRow(r))]);
+  const [kept] = await Promise.all([write(`lead-${r.id}`, r), saveRow(r.id, toRow(r))]);
   return kept;
 }
-/** Newest first. Leads older than 90 days are dropped. */
-export async function leadRows(now = Date.now()): Promise<LeadRow[]> {
-  const all = await allRows<LeadRecord, LeadRow>(toRow);
-  const old = (r: LeadRow) => now - Date.parse(r.createdAt) > DAYS * 86_400_000;
-  await dropRows(all.filter(old).map((r) => r.id));
-  return all.filter((r) => !old(r)).sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+/** Every lead there ever was, newest first. */
+export async function leadRows(): Promise<Row[]> {
+  const all = await allRows<LeadRecord, Row>(toRow);
+  return all.map((r) => upgrade(r)).sort((a, b) => b.createdAt.localeCompare(a.createdAt));
 }
-export const readLead = (id: string) => read<LeadRecord>(`lead-${id}`);
+export async function readLead(id: string): Promise<LeadRecord | null> {
+  const r = await read<LeadRecord>(`lead-${id}`);
+  return r && upgrade(r);
+}
+
+type Edit = (r: LeadRecord, save: (r: LeadRecord) => Promise<void>) => LeadRecord | null | Promise<LeadRecord | null>;
+/** Changes a lead with nobody else changing it at the same time. `edit` gets the newest version and returns the new one, or null to leave it. */
+export async function change(id: string, edit: Edit): Promise<LeadRecord | null> {
+  const save = async (r: LeadRecord) => {
+    if (!(await keep(r))) throw new Error("The lead couldn’t be saved");
+  };
+  const done = await inTurn(`lock-${id}`, async () => {
+    const r = await readLead(id);
+    const next = r && (await edit(r, save));
+    if (!next) return r;
+    const clean = tidy(next);
+    await save(clean);
+    return clean;
+  });
+  if (done === "busy") throw new Error("Someone else is changing this lead. Try again in a moment.");
+  return done;
+}
+export const entry = (by: string, what: string): Entry => ({ at: new Date().toISOString(), by, what });
 
 /** Saves a new lead once. `saved`: your webhook or email accepted it. `kept`: the booking page can read it. */
-export async function createLead(lead: Lead, report: Report | null, problem?: string, id = newId()) {
-  const record: LeadRecord = { id, createdAt: new Date().toISOString(), lead, report, problem, status: "no_booking" };
+export async function createLead(lead: Lead, report: Report | null, problem?: string, id = newId(), addedBy?: string) {
+  const record: LeadRecord = { id, createdAt: new Date().toISOString(), lead, report, problem, status: "no_booking", stage: "new", calls: [], history: addedBy ? [entry(addedBy, "Added by hand")] : [], addedBy };
   const [sent, kept] = await Promise.all([deliver(record, "created"), keep(record)]);
   if (sent.email) {
     record.email = sent.email;
-    if (kept) await keep(record); // so the team can see when an email didn't go out
+    // So the team can see when an email didn't go out. The visitor may have booked in the meantime.
+    if (kept) await change(id, (r) => ({ ...r, email: sent.email })).catch(() => null);
   }
-  const { saved } = sent;
-  return { record, saved, kept };
+  return { record, saved: sent.saved, kept };
 }
 
-/** Changes the same lead. Nothing is sent when nothing changed, and a booking is never overwritten by a WhatsApp tap. */
-export async function setStatus(record: LeadRecord, status: Status, more: Pick<LeadRecord, "booking" | "note"> = {}): Promise<LeadRecord> {
-  if (record.status === "booked" && status !== "booked") return record;
-  if (record.status === status && (status !== "booked" || record.booking?.start === more.booking?.start)) return record;
-  const next = { ...record, ...more, status, ...(status === "booked" ? { cancelled: undefined } : {}) };
-  await Promise.all([deliver(next, "updated"), keep(next)]);
-  return next;
+/** The visitor chose WhatsApp. This never undoes a booking, and is told once. */
+export async function askedOnWhatsapp(id: string) {
+  let first = false;
+  const r = await change(id, (r) => {
+    if (r.asked || r.status === "booked") return null;
+    first = true;
+    return { ...r, asked: true, history: [...r.history, entry("Visitor", "Asked on WhatsApp")] };
+  });
+  if (r && first) await deliver(r, "updated");
 }
-/** The visitor cancelled in Calendly, so they can pick a new time. */
-export async function clearBooking(record: LeadRecord): Promise<LeadRecord> {
-  const next: LeadRecord = { ...record, status: "no_booking", booking: undefined, cancelled: record.booking?.start };
-  await Promise.all([deliver(next, "updated"), keep(next)]);
-  return next;
-}
-export const setPrice = (record: LeadRecord, price: string) => keep({ ...record, price: price || undefined });
+export const setPrice = async (record: LeadRecord, price: string) => !!(await change(record.id, (r) => ({ ...r, price: price || undefined })).catch(() => null));
 
 /** The website's own address, for links in messages. */
 export const siteUrl = () => process.env.SITE_URL?.replace(/\/+$/, "") || (process.env.VERCEL_PROJECT_PRODUCTION_URL ? `https://${process.env.VERCEL_PROJECT_PRODUCTION_URL}` : "");
 export const messageFor = (r: LeadRecord) =>
-  r.report ? toMessage(r.report) : r.problem ? `The automatic check couldn't finish: ${r.problem}. Please review this website by hand.` : "This person booked without running the check.";
-export const statusText = (r: Pick<LeadRecord, "status" | "booking" | "cancelled">) =>
-  r.status === "booked" ? (r.booking ? `Booked for ${fullTime(r.booking.start)}` : "Booked in Calendly") : r.cancelled ? "Cancelled the call" : r.status === "asked_whatsapp" ? "Asked on WhatsApp" : "Not booked";
+  r.report ? toMessage(r.report) : r.problem ? `The automatic check couldn't finish: ${r.problem}. Please review this website by hand.` : "This person didn’t run the check.";
+export const statusText = statusOf;
 
 /** Tells every channel that is set up. `saved` is true only if at least one accepted it. */
-async function deliver(r: LeadRecord, event: "created" | "updated"): Promise<{ saved: boolean; email?: EmailResult }> {
+export async function deliver(r: LeadRecord, event: "created" | "updated"): Promise<{ saved: boolean; email?: EmailResult }> {
   const { lead, report } = r;
   const hook = async () =>
     !!process.env.LEAD_WEBHOOK_URL &&
@@ -97,9 +99,13 @@ async function deliver(r: LeadRecord, event: "created" | "updated"): Promise<{ s
       },
       process.env.LEAD_WEBHOOK_SECRET ? { authorization: `Bearer ${process.env.LEAD_WEBHOOK_SECRET}` } : {},
     );
-  const [hooked, email] = await Promise.all([hook(), emailReady() ? emailLead(r, event) : undefined]);
+  const [hooked, email] = await Promise.all([hook(), wanted(r, event)]);
   return { saved: hooked || !!email?.ok, email };
 }
+
+/** Calls have emails of their own, in lib/changes.ts. A lead you added yourself isn't news. */
+const wanted = async (r: LeadRecord, event: "created" | "updated") =>
+  emailReady() && !r.addedBy && (event === "created" || r.status === "asked_whatsapp") && (await panelSettings()).mail.lead ? emailLead(r, event) : undefined;
 
 async function post(url: string, body: unknown, headers: Record<string, string>): Promise<boolean> {
   try {

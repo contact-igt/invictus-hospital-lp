@@ -22,7 +22,7 @@ export async function POST(req: Request) {
     ok = await setPrice(record, price);
   } else if (body.after !== undefined) {
     if (typeof body.after !== "string" || body.after.length > 900_000 || !pictureBytes(body.after)) return say("That picture is too large or can’t be read.");
-    ok = await write(`after-${record.id}`, body.after, 90 * 86_400);
+    ok = await write(`after-${record.id}`, body.after);
   }
   return ok ? NextResponse.json({ ok }) : say("That wasn’t saved. Please try again.", 500);
 }
