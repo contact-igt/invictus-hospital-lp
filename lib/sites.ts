@@ -42,7 +42,7 @@ export const GROUPS: Record<GroupKey, { tab: string; sites: SiteKey[] }> = {
 /** The first seven are in the same order as INDUSTRY_KEYS, so choosing an industry turns the wall to its card. */
 export const WALL: { image: string; label: string; sample?: true }[] = [
   { image: "s_pixel", label: "Pixel Eye Hospitals" },
-  { image: "s_villa", label: "Sample design", sample: true },
+  { image: "s_villa", label: "Sri Krish Mirra Builders" },
   { image: "s_petmart", label: "MyPetMart" },
   { image: "s_vls", label: "VLS Law Academy" },
   { image: "s_phoenix", label: "Phoenix Fitness" },
