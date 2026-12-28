@@ -46,7 +46,7 @@ export const WALL: { image: string; label: string; sample?: true }[] = [
   { image: "s_petmart", label: "MyPetMart" },
   { image: "s_vls", label: "VLS Law Academy" },
   { image: "s_phoenix", label: "Phoenix Fitness" },
-  { image: "s_food", label: "Sample design", sample: true },
+  { image: "s_food", label: "SkyThru" },
   { image: "s_kr", label: "KR Institute" },
   { image: "s_senthil", label: "Dr. Senthil Tamilarasan" },
   { image: "s_rio", label: "Rio Hospital" },
