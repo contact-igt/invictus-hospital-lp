@@ -80,10 +80,21 @@ h1 { margin: 0 auto; max-width: 1080px; font-size: clamp(41px, 6cqi, 84px); line
 .ring { position: absolute; left: 50%; top: calc(24 * var(--r)); width: 0; height: 0; transform-style: preserve-3d; transform: translateZ(calc(300 * var(--r))) rotateY(var(--a, 0deg)); }
 .card { position: absolute; left: calc(-196 * var(--r)); top: 0; width: calc(392 * var(--r)); border-radius: calc(20 * var(--r)); overflow: hidden; background: #fff; backface-visibility: hidden; }
 .card-bar { display: flex; align-items: center; gap: calc(6 * var(--r)); height: calc(34 * var(--r)); padding: 0 calc(14 * var(--r)); font-size: calc(14 * var(--r)); font-weight: 700; color: var(--ink); }
-.card-bar i { width: calc(8 * var(--r)); height: calc(8 * var(--r)); border-radius: 50%; background: #B4C6BF; }
-.card-bar span { margin-left: calc(6 * var(--r)); }
+.card-bar i { width: calc(8 * var(--r)); height: calc(8 * var(--r)); flex: none; border-radius: 50%; background: #B4C6BF; }
+.card-bar span { margin-left: calc(6 * var(--r)); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.card-link { margin-left: auto; font-size: calc(12 * var(--r)); font-weight: 600; color: #00694F; text-decoration: none; white-space: nowrap; padding: calc(2 * var(--r)) calc(8 * var(--r)); border-radius: 999px; background: #EAF7F1; transition: background .2s ease, color .2s ease; }
+.card-link:hover { background: #0B1F1A; color: #fff; }
 .card-pic { height: calc(247 * var(--r)); background: #E6EFEB; }
 .card-pic img { display: block; width: 100%; height: 100%; object-fit: cover; -webkit-user-drag: none; }
+.card.is-scroll.is-front { box-shadow: 0 calc(22 * var(--r)) calc(50 * var(--r)) #00211E59; }
+.card-pic-scroll { position: relative; overflow: hidden; container-type: size; box-shadow: inset 0 calc(8 * var(--r)) calc(14 * var(--r)) calc(-10 * var(--r)) #0B1F1A40; }
+.card-pic-scroll img.wall-roll { width: 100%; height: auto; object-fit: initial; object-position: 50% 0; will-change: transform; }
+.card.is-front .card-pic-scroll img.wall-roll { animation: wall-scroll 14s cubic-bezier(.45, 0, .55, 1) .6s infinite alternate; }
+.card.is-front .card-pic-scroll::after { content: ""; position: absolute; right: calc(5 * var(--r)); top: calc(8 * var(--r)); width: calc(4 * var(--r)); height: calc(34 * var(--r)); border-radius: 999px; background: #0B1F1A59; box-shadow: 0 0 0 1px #FFFFFF99; pointer-events: none; animation: wall-thumb 14s cubic-bezier(.45, 0, .55, 1) .6s infinite alternate; }
+.card.is-front:hover .card-pic-scroll img.wall-roll,
+.card.is-front:hover .card-pic-scroll::after { animation-play-state: paused; }
+@keyframes wall-scroll { 0%, 10% { transform: translateY(0); } 90%, 100% { transform: translateY(calc(100cqh - 100%)); } }
+@keyframes wall-thumb { 0%, 10% { transform: translateY(0); } 90%, 100% { transform: translateY(calc(100cqh - 50 * var(--r))); } }
 
 /* Clients */
 .clients { padding-top: clamp(60px, 7cqi, 104px); padding-bottom: 0; }
@@ -511,4 +522,6 @@ h1 { margin: 0 auto; max-width: 1080px; font-size: clamp(41px, 6cqi, 84px); line
   html { scroll-behavior: auto; }
   .mq { overflow-x: auto; } /* stands still, and can be scrolled by hand */
   .lgo.again { display: none; }
+  .card.is-front .card-pic-scroll img.wall-roll { animation: none; transform: none; }
+  .card.is-front .card-pic-scroll::after { display: none; }
 }

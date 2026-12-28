@@ -66,12 +66,30 @@ export function Wall() {
       <div className="ring" ref={ring} style={{ "--a": `${-STEP * turn}deg` } as React.CSSProperties}>
         {WALL.map((c, i) => {
           const near = distance(i, start);
+          const isFront = mod(turn) === i;
           return (
-            <div className="card" key={c.image} aria-hidden={distance(i, turn) > 2} style={{ transform: `rotateY(${i * STEP}deg) translateZ(calc(-640 * var(--r)))` }}>
-              <div className="card-bar"><i /><i /><i /><span>{c.label}</span></div>
-              <div className="card-pic">
+            <div className={`card${isFront ? " is-front" : ""}${c.scrollHeight ? " is-scroll" : ""}`} key={c.image} aria-hidden={distance(i, turn) > 2} style={{ transform: `rotateY(${i * STEP}deg) translateZ(calc(-640 * var(--r)))` }}>
+              <div className="card-bar">
+                <i /><i /><i /><span>{c.label}</span>
+                {c.url ? (
+                  <a className="card-link" href={c.url} target="_blank" rel="noopener noreferrer" tabIndex={isFront ? 0 : -1} onPointerDown={(e) => e.stopPropagation()}>
+                    {c.url.replace(/^https?:\/\/(www\.)?/, "").replace(/\/$/, "")} ↗
+                  </a>
+                ) : null}
+              </div>
+              <div className={`card-pic${c.scrollHeight ? " card-pic-scroll" : ""}`}>
                 {near <= 2 || all ? (
-                  <Image src={`/images/${c.image}.webp`} alt={c.sample ? "Sample website design" : c.label} width={1000} height={626} sizes="(max-width: 720px) 240px, (max-width: 1000px) 280px, 392px" draggable={false} preload={near <= 1} loading={near <= 1 ? undefined : all ? "eager" : "lazy"} />
+                  <Image
+                    className={c.scrollHeight ? "wall-roll" : undefined}
+                    src={`/images/${c.image}.webp`}
+                    alt={c.sample ? "Sample website design" : c.label}
+                    width={1000}
+                    height={c.scrollHeight ?? 626}
+                    sizes="(max-width: 720px) 240px, (max-width: 1000px) 280px, 392px"
+                    draggable={false}
+                    preload={near <= 1}
+                    loading={near <= 1 ? undefined : all ? "eager" : "lazy"}
+                  />
                 ) : null}
               </div>
             </div>
