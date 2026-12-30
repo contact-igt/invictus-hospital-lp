@@ -1,11 +1,16 @@
 // The rules for leads and calls. No server code here, so the panel and the server use the same ones.
 import type { Finding } from "./audit";
-import type { AD_FIELDS, Details } from "./details";
+import { OUTCOMES, type AdsAudit } from "./ads-audit";
+import type { AD_FIELDS, Details, MORE_AD_FIELDS } from "./details";
 import { INDUSTRIES } from "./industries";
 import { WORDS } from "./report-words";
 import { addDays, clock, dayKey, dayName, fullTime, istTime, weekday } from "./times";
 
-export type Lead = Details & Record<(typeof AD_FIELDS)[number], string>;
+export type Lead = Details & Record<(typeof AD_FIELDS)[number], string> & Partial<Record<(typeof MORE_AD_FIELDS)[number], string>>;
+export type LeadType = "website" | "ads";
+export const TYPE_NAMES: Record<LeadType, string> = { website: "Website check", ads: "Ads audit" };
+/** Leads saved before there were two types are website checks. */
+export const typeOf = (r: { type?: LeadType }): LeadType => (r.type === "ads" ? "ads" : "website");
 export type Status = "no_booking" | "asked_whatsapp" | "booked";
 export type Booking = { start: string; end: string; invitee: string; event: string; reschedule: string; meet: boolean; join?: string; inGoogle?: boolean };
 
@@ -20,7 +25,7 @@ export const REASONS = ["They asked", "We can’t make it", "Booked twice", "Oth
 
 export type MailKind = "booked" | "moved" | "cancelled";
 /** An email to the owner about a call. It is saved with the change, so it isn't lost if sending is interrupted. */
-export type CallMail = { key: string; kind: MailKind; at: string; start: string; from?: string; by: string; state: "todo" | "sent" | "failed"; why?: string };
+export type CallMail = { key: string; kind: MailKind; at: string; start: string; from?: string; by: string; state: "todo" | "sent" | "failed"; why?: string; /** Missing when it goes to the team. */ to?: "visitor" };
 export type Call = {
   id: string; start: string; end: string; how: How; who: string;
   state: "up" | "came" | "missed" | "cancelled";
@@ -58,6 +63,10 @@ export type Pending = { id: string; until: number; at: string; by: string; chang
 
 export type Crm = {
   id: string; createdAt: string; lead: Lead; status: Status;
+  /** Missing means a website check. */
+  type?: LeadType;
+  /** The team's notes for an ads audit. */
+  ads?: AdsAudit;
   booking?: Booking; note?: string; cancelled?: string;
   stage: Stage; asked?: boolean; /** Not a fit. */ lost?: boolean; /** Kept, but out of every list except Spam. */ spam?: boolean; follow?: string; notes?: string; owner?: string; amount?: number;
   /** Someone dealt with it, so it leaves Today. */
@@ -118,6 +127,8 @@ export function tidy<T extends Crm>(r: T): T {
 export const liveCall = (r: Pick<Crm, "calls">) => r.calls.filter((c) => c.state === "up").sort((a, b) => a.start.localeCompare(b.start)).at(-1);
 /** The newest call that wasn't cancelled. */
 export const lastCall = (r: Pick<Crm, "calls">) => r.calls.filter((c) => c.state !== "cancelled").sort((a, b) => a.start.localeCompare(b.start)).at(-1);
+/** An ads audit where nobody has picked a time, or the only call was cancelled. */
+export const noTimePicked = (r: Pick<Crm, "calls" | "untimed" | "type">) => typeOf(r) === "ads" && !hasBooked(r);
 /** Cancelled calls never count as booked. */
 export const hasBooked = (r: Pick<Crm, "calls" | "untimed">) => !!r.untimed || r.calls.some((c) => c.state !== "cancelled");
 export const missedCall = (r: Pick<Crm, "calls">) => {
@@ -138,7 +149,7 @@ export const hostOf = (url: string) => {
 export const waLink = (phone: string, message = "") => `https://wa.me/${phone.replace(/\D/g, "")}${message ? `?text=${encodeURIComponent(message)}` : ""}`;
 export const nicePhone = (p: string) => p.replace(/^\+91(\d{5})(\d{5})$/, "+91 $1 $2");
 export const problemsOf = (r: Pick<Row, "found" | "problems">) => r.found ?? [...new Set(r.problems)].slice(0, 3).map((id) => WORDS[id]?.task ?? id);
-export const mainProblem = (r: Row) => problemsOf(r)[0] ?? (r.checked ? "No problems found" : r.addedBy ? "Website not checked" : "The website couldn’t be read");
+export const mainProblem = (r: Row) => typeOf(r) === "ads" ? (noTimePicked(r) ? "No time picked yet" : r.ads?.outcome ? OUTCOMES[r.ads.outcome] : "Google and Meta ads audit") : problemsOf(r)[0] ?? (r.checked ? "No problems found" : r.addedBy ? "Website not checked" : "The website couldn’t be read");
 
 export const statusOf = (r: Pick<Crm, "status" | "booking" | "cancelled">) =>
   r.status === "booked" ? (r.booking ? `Booked for ${fullTime(r.booking.start)}` : "Booked in Calendly") : r.cancelled ? "Cancelled the call" : r.status === "asked_whatsapp" ? "Asked on WhatsApp" : "Not booked";
@@ -147,9 +158,10 @@ export const statusOf = (r: Pick<Crm, "status" | "booking" | "cancelled">) =>
 type Made = { by: string; at: string; callId: string; len: number; booking?: Booking };
 const endOf = (start: string, len: number) => new Date(Date.parse(start) + len * 60_000).toISOString();
 const when = (iso: string) => fullTime(iso);
-export const tellMoved = (name: string, start: string, how: How, moved: boolean) =>
-  `Hi ${name}, your website call with Invictus is ${moved ? "now " : ""}on ${dayName(start).replace(/^\w+/, (d) => LONG[d] ?? d)} at ${clock(start)}, ${HOW_WORDS[how]}.${moved ? " This replaces the old time." : ""} Reply here if you need another time.`;
-export const tellCancelled = (name: string, start: string) => `Hi ${name}, your website call with Invictus on ${dayName(start)} at ${clock(start)} is cancelled. Reply here if you would like another time.`;
+const CALL_NAMES: Record<LeadType, string> = { website: "website call", ads: "ads audit call" };
+export const tellMoved = (name: string, start: string, how: How, moved: boolean, type: LeadType = "website") =>
+  `Hi ${name}, your ${CALL_NAMES[type]} with Invictus is ${moved ? "now " : ""}on ${dayName(start).replace(/^\w+/, (d) => LONG[d] ?? d)} at ${clock(start)}, ${HOW_WORDS[how]}.${moved ? " This replaces the old time." : ""} Reply here if you need another time.`;
+export const tellCancelled = (name: string, start: string, type: LeadType = "website") => `Hi ${name}, your ${CALL_NAMES[type]} with Invictus on ${dayName(start)} at ${clock(start)} is cancelled. Reply here if you would like another time.`;
 const LONG: Record<string, string> = { Mon: "Monday", Tue: "Tuesday", Wed: "Wednesday", Thu: "Thursday", Fri: "Friday", Sat: "Saturday", Sun: "Sunday" };
 
 /** What the lead looks like after the change. Used to show it at once, and again when it is really made. */
@@ -170,7 +182,7 @@ export function apply<T extends Crm>(r: T, change: Change, m: Made): T {
         wrote(`Call on ${when(old.start)}: ${change.outcome === "came" ? "they came" : "they didn’t come"}`);
       }
       const c: Call = { id: m.callId, start: change.start, end: endOf(change.start, m.len), how: change.how, who: change.who, state: "up", rev: 1, note: change.note || undefined, replaces: change.replaces, ...extra };
-      if (change.tell) c.tell = tellMoved(r.lead.name, c.start, c.how, false);
+      if (change.tell) c.tell = tellMoved(r.lead.name, c.start, c.how, false, typeOf(r));
       next.calls.push(c);
       Object.assign(next, { untimed: false, handled: false, follow: undefined, lost: false, spam: false });
       if (STAGES.indexOf(next.stage) < 2) next.stage = "booked";
@@ -186,7 +198,7 @@ export function apply<T extends Crm>(r: T, change: Change, m: Made): T {
         said.push(`Call moved from ${when(c.start)} to ${when(change.start)}`);
         c.was = [...(c.was ?? []), { start: c.start, at: m.at, by: m.by, invitee: c.calendly?.invitee }];
         Object.assign(c, { start: change.start, end: endOf(change.start, m.len), join: c.calendly ? undefined : c.join, differs: undefined, ...extra });
-        if (change.tell) c.tell = tellMoved(r.lead.name, c.start, change.how, true);
+        if (change.tell) c.tell = tellMoved(r.lead.name, c.start, change.how, true, typeOf(r));
         Object.assign(next, { handled: false, follow: undefined });
         if (STAGES.indexOf(next.stage) < 2) next.stage = "booked";
       }
@@ -211,7 +223,7 @@ export function apply<T extends Crm>(r: T, change: Change, m: Made): T {
     case "cancel": {
       const c = next.calls.find((x) => x.id === change.call);
       if (!c) break;
-      const text = change.tell ? tellCancelled(r.lead.name, c.start) : undefined;
+      const text = change.tell ? tellCancelled(r.lead.name, c.start, typeOf(r)) : undefined;
       drop(c, change.reason);
       c.tell = text;
       break;
@@ -328,7 +340,7 @@ export function stateOf(r: Row, now = Date.now()): Look {
 const KINDS: Record<string, (r: Row) => boolean> = {
   All: () => true, New: (r) => r.stage === "new" && !r.asked && !r.lost, "Asked on WhatsApp": (r) => !!r.asked && r.stage === "new" && !r.lost,
   Contacted: (r) => r.stage === "contacted" && !r.lost, "Call booked": (r) => r.stage === "booked" && !r.lost, Proposal: (r) => r.stage === "proposal" && !r.lost, Won: (r) => r.stage === "won" && !r.lost,
-  "Not a fit": (r) => !!r.lost,
+  "Not a fit": (r) => !!r.lost, "No time picked": (r) => noTimePicked(r) && r.stage !== "won" && !r.lost,
 };
 export const FILTERS: Record<string, (r: Row) => boolean> = { ...Object.fromEntries(Object.entries(KINDS).map(([name, is]) => [name, (r: Row) => !r.spam && is(r)])), Spam: (r) => !!r.spam };
 /** When a lead came in: "" for any time, a number of days such as "30", or a year such as "2026". */
@@ -354,17 +366,17 @@ export function sheet(rows: Row[], now = Date.now()): string {
     const s = String(v);
     return `"${(/^[=+\-@\t\r]/.test(s) && !/^\+[\d ]+$/.test(s) ? `'${s}` : s).replace(/"/g, '""')}"`;
   };
-  const head = ["Business", "Person", "Phone", "Email", "Website", "Industry", "Came in", "Came from", "Ad", "Status", "Stage", "Next or last call", "Call taken by", "Follow up", "Won (₹)", "Main problem", "Notes"];
+  const head = ["Business", "Person", "Phone", "Email", "Website", "Industry", "Came in", "Came from", "Ad", "Status", "Stage", "Next or last call", "Call taken by", "Follow up", "Won (₹)", "Main problem", "Notes", "Type"];
   const body = rows.map((r) => {
     const c = liveCall(r) ?? lastCall(r);
-    return [r.lead.hospital, r.lead.name, nicePhone(r.lead.phone), r.lead.email, r.lead.website, r.lead.industry_other || INDUSTRIES[r.lead.industry].tab, fullTime(r.createdAt), sourceOf(r), adOf(r), stateOf(r, now).text, STAGE_NAMES[r.stage], c ? fullTime(c.start) : "", c?.who ?? "", r.follow ?? "", r.amount ?? "", mainProblem(r), r.notes ?? ""];
+    return [r.lead.hospital, r.lead.name, nicePhone(r.lead.phone), r.lead.email, r.lead.website, r.lead.industry_other || INDUSTRIES[r.lead.industry].tab, fullTime(r.createdAt), sourceOf(r), adOf(r), stateOf(r, now).text, STAGE_NAMES[r.stage], c ? fullTime(c.start) : "", c?.who ?? "", r.follow ?? "", r.amount ?? "", mainProblem(r), r.notes ?? "", TYPE_NAMES[typeOf(r)]];
   });
   return `\uFEFF${[head, ...body].map((l) => l.map(cell).join(",")).join("\r\n")}\r\n`;
 }
 
 // ---- Results
 /** Where a lead came from. Facebook adds its own mark even when the ad has no source set. */
-export const sourceOf = ({ lead, addedBy }: Pick<Row, "lead" | "addedBy">) => (lead.utm_source && lead.utm_source[0].toUpperCase() + lead.utm_source.slice(1)) || (lead.fbclid ? "Facebook or Instagram" : addedBy ? "Added by hand" : "Direct");
+export const sourceOf = ({ lead, addedBy }: Pick<Row, "lead" | "addedBy">) => (lead.utm_source && lead.utm_source[0].toUpperCase() + lead.utm_source.slice(1)) || (lead.gclid ? "Google Ads" : lead.fbclid ? "Facebook or Instagram" : addedBy ? "Added by hand" : "Direct");
 export const adOf = ({ lead }: Pick<Row, "lead">) => lead.utm_content || lead.utm_campaign || "No ad";
 export type Bar = { label: string; value: number };
 const group = (rows: Row[], key: (r: Row) => string) => {

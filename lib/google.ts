@@ -1,7 +1,7 @@
 // Puts calls that aren't in Calendly into the owner's Google Calendar.
 // The key Google gives us is kept encrypted, and never reaches the browser or the logs.
 import { createCipheriv, createDecipheriv, createHash, createHmac, randomBytes, scryptSync, timingSafeEqual } from "node:crypto";
-import { HOW_NAMES, isOver, type Call, type Settings } from "./crm";
+import { HOW_NAMES, isOver, typeOf, type Call, type Settings } from "./crm";
 import { messageLines } from "./email";
 import { siteUrl, type LeadRecord } from "./lead";
 import { forget, read, write } from "./store";
@@ -148,7 +148,7 @@ export const eventId = (callId: string) => `c${createHash("sha256").update(callI
 export function eventFor(r: LeadRecord, c: Call, s: Settings) {
   const helper = c.who !== s.team[0]?.name ? `, with ${c.who}` : "";
   const event = {
-    summary: `Website call: ${r.lead.hospital} (${r.lead.name})${helper}`,
+    summary: `${typeOf(r) === "ads" ? "Ads audit call" : "Website call"}: ${r.lead.hospital} (${r.lead.name})${helper}`,
     start: { dateTime: c.start, timeZone: "Asia/Kolkata" }, end: { dateTime: c.end, timeZone: "Asia/Kolkata" },
     description: [`${HOW_NAMES[c.how]}`, ...messageLines(r), c.note && `Notes: ${c.note}`, r.notes && `About them: ${r.notes}`, `Open in the panel: ${siteUrl()}/team/lead/${r.id}`].filter(Boolean).join("\n"),
     reminders: { useDefault: false, overrides: [{ method: "popup", minutes: 1440 }, { method: "popup", minutes: 15 }] },

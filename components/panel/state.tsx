@@ -1,7 +1,7 @@
 "use client";
 // What every screen shares: the leads, the settings, the open drawer and the message at the bottom.
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
-import { waLink, type Change, type Row, type Settings } from "@/lib/crm";
+import { waLink, type Change, type LeadType, type Row, type Settings } from "@/lib/crm";
 import type { Connections, Snapshot } from "@/lib/snapshot";
 
 export type Drawer =
@@ -21,6 +21,8 @@ type Panel = {
   make: (lead: string, change: Change, said: string) => Promise<Answer>;
   say: (t: Toast | string) => void;
   list: { text: string; filter: string; time: string }; setList: (l: { text: string; filter: string; time: string }) => void;
+  /** Website checks, ads audits or, when empty, both. */
+  kind: LeadType | ""; setKind: (k: LeadType | "") => void;
   /** What someone is typing. It lives here, so new data never replaces it. */
   drafts: Record<string, string>; draft: (key: string, text: string | undefined) => void;
 };
@@ -34,6 +36,7 @@ export function PanelState({ first, at, children }: { first: Snapshot; at: numbe
   const [drawer, setDrawer] = useState<Drawer | null>(first.me ? null : { k: "me" });
   const [toast, setToast] = useState<Toast | null>(null);
   const [list, setList] = useState({ text: "", filter: "All", time: "" });
+  const [kind, setKind] = useState<LeadType | "">("");
   const [drafts, setDrafts] = useState<Record<string, string>>({});
   const tag = useRef(first.tag), sending = useRef(0), sent = useRef(0), timer = useRef<ReturnType<typeof setTimeout>>(undefined);
 
@@ -125,7 +128,7 @@ export function PanelState({ first, at, children }: { first: Snapshot; at: numbe
   }, []);
   const draft = useCallback((key: string, text: string | undefined) => setDrafts(({ [key]: _, ...rest }) => (text === undefined ? rest : { ...rest, [key]: text })), []);
 
-  const value = useMemo<Panel>(() => ({ rows: data.rows, settings: data.settings, me: data.me, conn: data.conn, now, drawer, open, shut, send, make, say, list, setList, drafts, draft }), [data, now, drawer, open, shut, send, make, say, list, drafts, draft]);
+  const value = useMemo<Panel>(() => ({ rows: data.rows, settings: data.settings, me: data.me, conn: data.conn, now, drawer, open, shut, send, make, say, list, setList, kind, setKind, drafts, draft }), [data, now, drawer, open, shut, send, make, say, list, kind, drafts, draft]);
   return (
     <Shared value={value}>
       {children}

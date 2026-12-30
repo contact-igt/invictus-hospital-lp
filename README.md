@@ -7,6 +7,9 @@ A landing page and an automatic website checker for hospitals, real estate, e-co
 | `/` | The landing page and the free check |
 | `/packages` | Packages side by side. Not linked from the landing page |
 | `/book` | Books the report call in Calendly |
+| `/hospital-ads` | The landing page for a free audit of a hospital's Google and Meta ads |
+| `/hospital-ads/book` | Pick a time for that audit, change it, and see the details |
+| `/privacy` | The privacy page. A draft until its wording is approved |
 | `/admin` | The admin panel, behind a login. Opens `/team`: today, leads, calls, results and settings |
 | `/team/report/…` | The slides for one call. Use the arrow keys |
 
@@ -30,6 +33,15 @@ A visitor enters a website address. The checker reads up to 40 public pages and 
 
 Without step 4, leads are not sent to you. The page then asks the visitor to send a WhatsApp message.
 
+## Hospital ads audit
+
+Its words, numbers, case studies and questions are in `lib/hospital-ads.ts`. The video, Google Partner badge, Google rating and client quote stay hidden while they are `null` there.
+
+- A lead is saved as soon as the form is sent, with the type **Ads audit**. Leads without a type are website checks. Nothing in the database has to be changed.
+- `CALENDLY_ADS_EVENT_TYPE` is optional. Without it, the call uses `CALENDLY_EVENT_TYPE`.
+- Visitors get an email only when `RESEND_API_KEY` and `LEAD_EMAIL_FROM` are both set. The sender must be on a domain you verified in Resend.
+- The Meta Pixel gets `Lead` and `Schedule` with `content_name: "Hospital ads audit"`, and no personal details. It does nothing without `NEXT_PUBLIC_META_PIXEL_ID`.
+
 ## If Calendly stops working
 
 The booking page uses its own design while Calendly answers. If it doesn't, the page opens Calendly's own calendar from `CALENDLY_LINK`. If that doesn't open either, it shows a WhatsApp button. It never shows times that didn't come from Calendly.
@@ -40,6 +52,7 @@ Calendly's Free plan allows 5 bookings a day this way.
 
 - **Today:** who to call back first, and the next calls.
 - **Leads:** every lead there ever was. Filter by status, spam or when it came in, search, add by hand, download what the filters show. Each lead has its stage, call, findings, message, notes and history.
+- **Ads audits:** choose All, Website check or Ads audit on Today, Leads and Calls. An ads audit has its own checklists and notes for before, during and after the call. They save by themselves. Totals only, no patient names.
 - **Calls:** a week calendar and a list. Click a call to move or cancel it, or a free slot to add one.
 - **Results:** leads, calls, clients and money won, for 7, 30 or 90 days, or all time. Spam isn’t counted.
 - **Settings:** connections, emails, team, call hours and days off.
@@ -97,6 +110,7 @@ Open **Slides** from the lead or the next call. Under the slides, open **Prepare
 ## Develop
 
     npm run dev
+    npm run lint
     npm test
 
 To try booking without making a real one, run `npx tsx test/calendly.ts 4010` and set `CALENDLY_API_URL=http://127.0.0.1:4010`, with any words as the token and event type.

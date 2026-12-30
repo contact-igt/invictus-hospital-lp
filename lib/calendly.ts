@@ -1,16 +1,17 @@
 // Calendly, behind our own booking page. The token and event type never leave the server.
 // Works on Calendly's Free plan, which allows 5 bookings a day this way. Paid plans allow more.
 import { createHmac, timingSafeEqual } from "node:crypto";
-import type { Booking, How, Lead } from "./crm";
+import { typeOf, type Booking, type How, type Lead, type LeadType } from "./crm";
 import { addMonths, CHENNAI, monthStart } from "./times";
 
 const API = () => (process.env.CALENDLY_API_URL || "https://api.calendly.com").replace(/\/+$/, "");
-const settings = () => {
+/** Ads audits can have an event of their own, so Calendly's emails carry the right name. Without one they use the same event. */
+const settings = (of: LeadType = "website") => {
   const token = process.env.CALENDLY_TOKEN;
-  const type = process.env.CALENDLY_EVENT_TYPE;
+  const type = (of === "ads" && process.env.CALENDLY_ADS_EVENT_TYPE) || process.env.CALENDLY_EVENT_TYPE;
   return token && type ? { token, type: /^https?:/.test(type) ? type : `https://api.calendly.com/event_types/${type}` } : null;
 };
-export const calendlyReady = () => settings() !== null;
+export const calendlyReady = (of?: LeadType) => settings(of) !== null;
 
 /** `taken`: someone else has that time. `unsure`: no clear answer, so it may have been booked. `down`: it wasn't booked. */
 export class CalendlyError extends Error {
@@ -43,16 +44,17 @@ let cache = new Map<string, { at: number; times: string[] }>();
 export const forgetTimes = () => void (cache = new Map());
 
 /** Free start times in one Chennai calendar month, straight from Calendly. */
-export async function freeTimes(month: string, fresh = false): Promise<string[]> {
-  const held = cache.get(month);
+export async function freeTimes(month: string, fresh = false, of: LeadType = "website"): Promise<string[]> {
+  const event = settings(of)?.type ?? "", key = `${event} ${month}`;
+  const held = cache.get(key);
   if (held && !fresh && Date.now() - held.at < 45_000) return held.times;
   const from = new Date(Math.max(monthStart(month).getTime(), Date.now() + 60_000));
   const to = monthStart(addMonths(month, 1));
   if (from >= to) return [];
-  const q = new URLSearchParams({ event_type: settings()?.type ?? "", start_time: from.toISOString(), end_time: to.toISOString() });
+  const q = new URLSearchParams({ event_type: event, start_time: from.toISOString(), end_time: to.toISOString() });
   const { collection } = await call<{ collection: { status: string; start_time: string }[] }>(`/event_type_available_times?${q}`);
   const times = collection.filter((t) => t.status === "available").map((t) => new Date(t.start_time).toISOString()).sort();
-  cache.set(month, { at: Date.now(), times });
+  cache.set(key, { at: Date.now(), times });
   return times;
 }
 
@@ -73,10 +75,11 @@ async function toBooking(i: Invitee, guess?: { start: string; minutes: number; m
 }
 
 /** Books the time. Returns only after Calendly confirms. */
-export async function book({ lead }: { lead: Lead }, start: string, note: string, zone: string, how: How = "meet"): Promise<Booking> {
-  const type = (await call<{ resource: EventType }>(pathOf(settings()?.type ?? "https://x/"))).resource;
+export async function book({ lead, type: of }: { lead: Lead; type?: LeadType }, start: string, note: string, zone: string, how: How = "meet"): Promise<Booking> {
+  const event = settings(typeOf({ type: of }))?.type;
+  const type = (await call<{ resource: EventType }>(pathOf(event ?? "https://x/"))).resource;
   const answers = (type.custom_questions ?? []).filter((q) => q.enabled).flatMap((q) => {
-    const answer = /phone|whatsapp|mobile/i.test(q.name) ? lead.phone : /website|url|site/i.test(q.name) ? lead.website : /business|company|organi[sz]ation|hospital/i.test(q.name) ? lead.hospital : note || (q.required ? "Nothing added" : "");
+    const answer = /phone|whatsapp|mobile/i.test(q.name) ? lead.phone : /website|url|site/i.test(q.name) ? lead.website || (q.required ? "No website" : "") : /business|company|organi[sz]ation|hospital/i.test(q.name) ? lead.hospital : note || (q.required ? "Nothing added" : "");
     return answer ? [{ question: q.name, answer, position: q.position }] : [];
   });
   const kinds = type.locations?.map((l) => l.kind);
@@ -85,7 +88,7 @@ export async function book({ lead }: { lead: Lead }, start: string, note: string
   let place = !direct ? undefined : how === "meet" && (!kinds || kinds.includes("google_conference")) ? { kind: "google_conference" } : how === "phone" && kinds?.includes("outbound_call") ? { kind: "outbound_call", location: lead.phone } : undefined;
   const send = () =>
     call<{ resource: Invitee }>("/invitees", {
-      event_type: settings()?.type, start_time: start,
+      event_type: event, start_time: start,
       invitee: { name: lead.name, email: lead.email, timezone: zone },
       ...(place ? { location: place } : {}),
       ...(answers.length ? { questions_and_answers: answers } : {}),
@@ -103,7 +106,7 @@ export async function book({ lead }: { lead: Lead }, start: string, note: string
     // Calendly has no clear message for a time that was just taken, so look at the free times again.
     if (e instanceof CalendlyError && e.kind === "down") {
       const month = new Date(Date.parse(start) + 330 * 60_000).toISOString().slice(0, 7);
-      const free = await freeTimes(month, true).catch(() => null);
+      const free = await freeTimes(month, true, typeOf({ type: of })).catch(() => null);
       if (free && !free.includes(start)) throw new CalendlyError("taken", "That time was just taken");
     }
     throw e;
@@ -169,8 +172,12 @@ export async function subscribe(url: string): Promise<void> {
   }
 }
 export type NewsItem = { event: string; payload: { uri: string; name?: string; email?: string; old_invitee?: string | null; text_reminder_number?: string | null; questions_and_answers?: { question: string; answer: string }[]; scheduled_event?: { event_type?: string } } };
-/** True for bookings of the report call, and not your other Calendly events. */
-export const isOurs = (type: string | undefined) => !!type && !!settings() && type.split("/").pop() === settings()!.type.split("/").pop();
+const sameEvent = (type: string | undefined, of: LeadType) => !!type && type.split("/").pop() === settings(of)?.type.split("/").pop();
+/** Which of our calls a Calendly event is for. Null for your other Calendly events. "both" while they share one event. */
+export const eventIsFor = (type: string | undefined): LeadType | "both" | null => {
+  const website = sameEvent(type, "website"), ads = sameEvent(type, "ads");
+  return website && ads ? "both" : website ? "website" : ads ? "ads" : null;
+};
 
 /** Your public Calendly page, used only when the free times can't be read. */
 export function widgetLink(): string | null {

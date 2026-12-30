@@ -1,12 +1,13 @@
 import type { Metadata } from "next";
 import Image from "next/image";
-import { notFound } from "next/navigation";
+import { notFound, redirect } from "next/navigation";
 import { Deck } from "@/components/Deck";
 import { Icon, PATHS } from "@/components/Icons";
 import { RealPicture } from "@/components/RealPicture";
 import { Sky } from "@/components/Sky";
 import { short } from "@/lib/audit";
 import { syncLead } from "@/lib/changes";
+import { typeOf } from "@/lib/crm";
 import { readLead } from "@/lib/lead";
 import { PACKAGES, priceFor } from "@/lib/packages";
 import { attention, plan, visitorPath, wordsFor } from "@/lib/report-words";
@@ -24,6 +25,7 @@ export default async function Page({ params }: { params: Promise<{ id: string }>
   await teamOnly(`/team/report/${id}`);
   const r = (await syncLead(id).catch(() => null)) ?? (await readLead(id));
   if (!r) notFound();
+  if (typeOf(r) === "ads") redirect(`/team/lead/${id}`); // slides are for website checks
   const hasAfter = !!(await read<string>(`after-${id}`));
   const { lead, report } = r;
   const site = report?.site ?? lead.website;

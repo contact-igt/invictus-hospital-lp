@@ -37,14 +37,22 @@ export function monthDays(month: string): (string | null)[] {
   return [...Array<null>(before).fill(null), ...Array.from({ length: days }, (_, i) => `${month}-${String(i + 1).padStart(2, "0")}`)];
 }
 
+const stamp = (d: Date) => d.toISOString().replace(/[-:]|\.\d{3}/g, "");
+type Words = { title: string; details: string; place?: string };
+/** Opens Google Calendar with the call filled in. */
+export const googleCalendarLink = (o: { start: string; end: string } & Words) =>
+  `https://calendar.google.com/calendar/render?${new URLSearchParams({ action: "TEMPLATE", ctz: CHENNAI, text: o.title, dates: `${stamp(new Date(o.start))}/${stamp(new Date(o.end))}`, details: o.details, ...(o.place ? { location: o.place } : {}) })}`;
 /** A calendar file for "Add to calendar". */
-export function calendarFile(o: { id: string; start: string; end: string; meet: boolean; now?: Date }): string {
-  const stamp = (d: Date) => d.toISOString().replace(/[-:]|\.\d{3}/g, "");
+export function calendarFile(o: { id: string; start: string; end: string; meet: boolean; now?: Date; words?: Words }): string {
+  const esc = (s: string) => s.replace(/[\\;,]/g, "\\$&").replace(/\r?\n/g, "\\n");
+  // Long lines are folded, as calendar apps expect. Counted in letters, so no letter is cut in half.
+  const fold = (line: string) => [...line].reduce((out, c, i) => out + (i && i % 60 === 0 ? "\r\n " : "") + c, "");
+  const { title, details, place } = o.words ?? {};
   return [
     "BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//Invictus Global Tech//Website report//EN", "METHOD:PUBLISH", "BEGIN:VEVENT",
     `UID:${o.id}@invictusglobaltech.com`, `DTSTAMP:${stamp(o.now ?? new Date())}`, `DTSTART:${stamp(new Date(o.start))}`, `DTEND:${stamp(new Date(o.end))}`,
-    "SUMMARY:Website report call with Invictus", `DESCRIPTION:${o.meet ? "The Google Meet link is in your email from Calendly." : "The joining details are in your email from Calendly."}`,
-    ...(o.meet ? ["LOCATION:Google Meet"] : []), "END:VEVENT", "END:VCALENDAR", "",
+    title ? fold(`SUMMARY:${esc(title)}`) : "SUMMARY:Website report call with Invictus", details ? fold(`DESCRIPTION:${esc(details)}`) : `DESCRIPTION:${o.meet ? "The Google Meet link is in your email from Calendly." : "The joining details are in your email from Calendly."}`,
+    ...(place ? [fold(`LOCATION:${esc(place)}`)] : o.meet ? ["LOCATION:Google Meet"] : []), "END:VEVENT", "END:VCALENDAR", "",
   ].join("\r\n");
 }
 
@@ -66,3 +74,6 @@ export const shortTime = (iso: string) => {
   const p = parts(iso, CHENNAI, { weekday: "short", day: "numeric", month: "short" });
   return `${p.weekday} ${p.day} ${p.month.slice(0, 3)}, ${clock(iso)}`;
 };
+const LONG: Record<string, string> = { Mon: "Monday", Tue: "Tuesday", Wed: "Wednesday", Thu: "Thursday", Fri: "Friday", Sat: "Saturday", Sun: "Sunday" };
+/** Monday 4 January */
+export const longDate = (iso: string) => dayName(iso).replace(/^(\w+),/, (_, d: string) => LONG[d]);

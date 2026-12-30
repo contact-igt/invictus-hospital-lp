@@ -1,13 +1,13 @@
 // Every change to a lead or a call goes through here.
 // A change made in the panel is first held for a few seconds, so "Undo" costs nothing: no Calendly booking, email or
 // calendar event exists yet. What still has to be done is saved with the lead, so it is finished even if a server stops halfway.
-import { book, calendlyReady, cancel, CalendlyError, freeTimes, inPlainWords, isOurs, latest, look, type NewsItem } from "./calendly";
+import { book, calendlyReady, cancel, CalendlyError, freeTimes, inPlainWords, eventIsFor, latest, look, type NewsItem } from "./calendly";
 import {
-  apply, blocked, clash, comingUp, dropsCall, HOW_NAMES, HOWS, isDayOff, isOver, liveCall, preview, STAGES, takenBy, touchesCall, WHY_WORDS,
-  type Booking, type Call, type CallMail, type Change, type MailKind, type Pending, type Row, type Settings,
+  apply, blocked, clash, comingUp, dropsCall, HOW_NAMES, HOWS, isDayOff, isOver, liveCall, preview, STAGES, takenBy, touchesCall, typeOf, WHY_WORDS,
+  type Booking, type Call, type CallMail, type Change, type LeadType, type MailKind, type Pending, type Row, type Settings,
 } from "./crm";
 import { phoneDigits, readAds } from "./details";
-import { emailBroken, emailCall, emailReady, emailUntimed } from "./email";
+import { emailBroken, emailCall, emailReady, emailUntimed, emailVisitor, visitorEmailReady } from "./email";
 import { eventFor, eventId, googleLink, GoogleError, markBroken, putEvent, removeEvent, wantsEvent } from "./google";
 import { later, pace, pause } from "./later";
 import { change, createLead, deliver, entry, leadRows, readLead, type LeadRecord } from "./lead";
@@ -56,7 +56,7 @@ async function check(r: LeadRecord, c: Change, s: Settings) {
     const inCalendly = !!call?.calendly;
     let open: string[] | null = null;
     if (calendlyReady() && (inCalendly || c.who === owner(s))) {
-      open = await freeTimes(dayKey(c.start).slice(0, 7), true).catch((e) => {
+      open = await freeTimes(dayKey(c.start).slice(0, 7), true, typeOf(r)).catch((e) => {
         if (inCalendly) throw new Refused(`The call was not moved. ${inPlainWords(e)}`);
         return null;
       });
@@ -121,10 +121,14 @@ export async function undo(id: string, pendingId: string): Promise<boolean> {
 }
 
 // ---- Carrying it out
-const mailFor = (s: Settings, c: Call, kind: MailKind, by: string, from?: string): CallMail[] => {
-  const key = `${c.id}-${kind}-${c.was?.length ?? 0}`;
-  if (!emailReady() || !s.mail[kind] || c.mail?.some((m) => m.key === key)) return c.mail ?? [];
-  return [...(c.mail ?? []), { key, kind, at: new Date().toISOString(), start: c.start, from, by, state: "todo" }];
+/** The emails a call still needs: one to the team, and for an ads audit one to the visitor as well. */
+const mailFor = (s: Settings, r: LeadRecord, c: Call, kind: MailKind, by: string, from?: string): CallMail[] => {
+  const key = `${c.id}-${kind}-${c.was?.length ?? 0}`, at = new Date().toISOString();
+  const all: CallMail[] = [
+    ...(emailReady() && s.mail[kind] ? [{ key, kind, at, start: c.start, from, by, state: "todo" as const }] : []),
+    ...(typeOf(r) === "ads" && r.lead.email && !r.spam && visitorEmailReady() ? [{ key: `${key}-visitor`, kind, at, start: c.start, from, by, state: "todo" as const, to: "visitor" as const }] : []),
+  ];
+  return [...(c.mail ?? []), ...all.filter((n) => !c.mail?.some((m) => m.key === n.key))];
 };
 const withCall = (r: LeadRecord, id: string, edit: (c: Call) => Partial<Call>): LeadRecord => ({ ...r, calls: r.calls.map((c) => (c.id === id ? { ...c, ...edit(c) } : c)) });
 const STUCK = 100_000;
@@ -162,7 +166,7 @@ export async function settle(id: string, pendingId?: string, early = false): Pro
       }
       let next = apply(base, c, { ...p, booking });
       next = withCall(next, call.id, (x) => ({
-        mail: mailFor(s, x, "moved", p.by, call.start),
+        mail: mailFor(s, r, x, "moved", p.by, call.start),
         ...(calendly && !booking ? { differs: "Calendly was not updated. It still has the old time." } : booking && booking.meet !== (c.how === "meet") ? { differs: `Calendly’s own email doesn’t say it is ${c.how === "meet" ? "on Google Meet" : c.how === "phone" ? "by phone" : "on WhatsApp"}.` } : {}),
       }));
       if (!booking) return next;
@@ -185,8 +189,8 @@ export async function settle(id: string, pendingId?: string, early = false): Pro
       }
     }
     let next = apply(base, c, p);
-    if (ends) next = withCall(next, call.id, (x) => ({ mail: mailFor(s, x, "cancelled", p.by), ...(calendly && !calendlyReady() ? { differs: "Calendly was not updated. Cancel it there too." } : {}) }));
-    else if (c.do === "book") next = withCall(next, p.callId, (x) => ({ mail: mailFor(s, x, "booked", p.by) }));
+    if (ends) next = withCall(next, call.id, (x) => ({ mail: mailFor(s, next, x, "cancelled", p.by), ...(calendly && !calendlyReady() ? { differs: "Calendly was not updated. Cancel it there too." } : {}) }));
+    else if (c.do === "book") next = withCall(next, p.callId, (x) => ({ mail: mailFor(s, r, x, "booked", p.by) }));
     else if (c.do === "edit" && call && calendly && c.how !== call.how) next = withCall(next, call.id, () => ({ differs: `Calendly was not updated. It still says ${HOW_NAMES[call.how]}.` }));
     return next;
   });
@@ -206,7 +210,7 @@ export async function flush(id: string) {
     const r = await readLead(id);
     for (const c of r?.calls ?? []) for (const m of c.mail ?? []) {
       if (m.state !== "todo") continue;
-      const said = await emailCall(r!, c, m);
+      const said = await (m.to === "visitor" ? emailVisitor : emailCall)(r!, c, m);
       await change(id, (x) => withCall(x, c.id, (y) => ({ mail: y.mail?.map((o) => (o.key === m.key ? { ...o, state: said.ok ? "sent" : "failed", why: said.why } : o)) })));
     }
   });
@@ -242,7 +246,7 @@ export async function toGoogle(id: string) {
 const callFrom = (b: Booking, s: Settings, id = newId()): Call => ({ id, start: b.start, end: b.end, how: b.meet ? "meet" : "phone", who: owner(s), state: "up", rev: 1, calendly: { invitee: b.invitee, event: b.event, reschedule: b.reschedule, inGoogle: b.inGoogle }, join: b.join });
 function add(r: LeadRecord, b: Booking, s: Settings, by: string, note?: string): LeadRecord {
   const c = callFrom(b, s);
-  c.mail = mailFor(s, c, "booked", by);
+  c.mail = mailFor(s, r, c, "booked", by);
   return { ...r, note: note || r.note, untimed: false, handled: false, lost: false, spam: false, follow: undefined, stage: STAGES.indexOf(r.stage) < 2 ? "booked" : r.stage, calls: [...r.calls, c], history: [...r.history, entry(by, `Call booked for ${fullTime(b.start)}`)] };
 }
 /** The visitor books on our page. `make` asks Calendly, and runs only if there is no call yet. */
@@ -257,6 +261,32 @@ export async function visitorBooks(id: string, make: (r: LeadRecord) => Promise<
   });
   if (before && r) later(() => finish(before!, r));
   return r?.booking ?? null;
+}
+/** The visitor picks another time for the call they have. The new time is booked first, so they are never left without one. */
+export async function visitorMoves(id: string, start: string, make: (r: LeadRecord, how: Call["how"]) => Promise<Booking>): Promise<LeadRecord | null> {
+  const s = await panelSettings();
+  let before: LeadRecord | undefined;
+  const after = await change(id, async (r, save) => {
+    const c = liveCall(r);
+    if (!c || Date.parse(c.start) <= Date.now() || r.pending) throw new CalendlyError("down", "There is no call to move");
+    if (c.start === start) return null; // the same time again, such as a second tap
+    const booking = await make(r, c.how);
+    before = r;
+    let next = apply(r, { do: "edit", call: c.id, rev: c.rev, start, how: c.how, who: owner(s), note: c.note ?? "", tell: false }, { by: "Visitor", at: new Date().toISOString(), callId: c.id, len: s.len, booking });
+    next = withCall(next, c.id, (x) => ({ mail: mailFor(s, r, x, "moved", "Visitor", c.start) }));
+    if (!c.calendly) return next;
+    const old = { event: c.calendly.event, start: c.start };
+    // Saved before letting go of the old time, with a note that it is still there in case we stop halfway.
+    await save(withCall(next, c.id, () => ({ leftover: { ...old, why: "The move was interrupted." } })));
+    try {
+      await cancel(old.event, `Your call has moved to ${fullTime(start)}, India time. Only the old time is cancelled.`);
+    } catch (e) {
+      next = withCall(next, c.id, () => ({ leftover: { ...old, why: inPlainWords(e) } }));
+    }
+    return next;
+  });
+  if (before && after) later(() => finish(before!, after));
+  return after;
 }
 /** The visitor finished in Calendly's own window. Without a time we can trust, only the fact is saved. */
 export async function visitorBookedElsewhere(id: string, invitee: string): Promise<Booking | null> {
@@ -298,7 +328,7 @@ export async function syncLead(id: string): Promise<LeadRecord | null> {
     if (c?.state !== "up" || c.calendly?.invitee !== invitee) return null; // changed here while we were looking
     if ("cancelled" in seen) {
       before = r;
-      const gone = withCall(r, c.id, (x) => ({ state: "cancelled", reason: seen.cancelled.reason || "No reason given", cancelledBy: by, rev: x.rev + 1, tell: undefined, mail: mailFor(s, x, "cancelled", by) }));
+      const gone = withCall(r, c.id, (x) => ({ state: "cancelled", reason: seen.cancelled.reason || "No reason given", cancelledBy: by, rev: x.rev + 1, tell: undefined, mail: mailFor(s, r, x, "cancelled", by) }));
       return { ...gone, stage: r.stage === "booked" ? "contacted" : r.stage, handled: false, history: [...r.history, entry(by, `Call on ${fullTime(c.start)} cancelled${seen.cancelled.reason ? `: ${seen.cancelled.reason}` : ""}`)] };
     }
     const b = seen.booking;
@@ -309,7 +339,7 @@ export async function syncLead(id: string): Promise<LeadRecord | null> {
     }
     before = r;
     const moved = withCall(r, c.id, (x) => ({ start: b.start, end: b.end, calendly, join: b.join, rev: x.rev + 1, differs: undefined, tell: undefined, was: [...(x.was ?? []), { start: x.start, at: new Date().toISOString(), by, invitee }] }));
-    return { ...withCall(moved, c.id, (x) => ({ mail: mailFor(s, x, "moved", by, c.start) })), history: [...r.history, entry(by, `Call moved from ${fullTime(c.start)} to ${fullTime(b.start)}`)] };
+    return { ...withCall(moved, c.id, (x) => ({ mail: mailFor(s, r, x, "moved", by, c.start) })), history: [...r.history, entry(by, `Call moved from ${fullTime(c.start)} to ${fullTime(b.start)}`)] };
   });
   if (before && after) await finish(before, after);
   return after;
@@ -324,23 +354,24 @@ export async function onNews({ event, payload: p }: NewsItem): Promise<void> {
   };
   let { rows, row, old } = await known();
   if (!row && !old && event === "invitee.created") {
-    if (!isOurs(p.scheduled_event?.event_type)) return;
+    const kind = eventIsFor(p.scheduled_event?.event_type);
+    if (!kind) return;
     const phone = phoneDigits(p.text_reminder_number || p.questions_and_answers?.find((q) => /phone|whatsapp|mobile/i.test(q.question))?.answer || "");
-    const theirs = (r: Row) => (!!p.email && r.lead.email.toLowerCase() === p.email.toLowerCase()) || (phone.length === 10 && phoneDigits(r.lead.phone) === phone);
+    const theirs = (r: Row) => (kind === "both" || typeOf(r) === kind) && ((!!p.email && r.lead.email.toLowerCase() === p.email.toLowerCase()) || (phone.length === 10 && phoneDigits(r.lead.phone) === phone));
     // Our own page may be saving this very booking. Wait for it, then look again.
     await Promise.all(rows.filter(theirs).map((r) => change(r.id, () => null)));
     ({ rows, row, old } = await known());
-    if (!row && !old) return adopt(rows.find((r) => theirs(r) && liveCall(r)) ?? rows.find(theirs), p, phone);
+    if (!row && !old) return adopt(rows.find((r) => theirs(r) && liveCall(r)) ?? rows.find(theirs), p, phone, kind === "ads" ? "ads" : "website");
   }
   if (row) await syncLead(row.id);
 }
 /** A booking made straight in Calendly. It joins the lead it belongs to, or starts a new one. */
-async function adopt(row: Row | undefined, p: NewsItem["payload"], phone: string) {
+async function adopt(row: Row | undefined, p: NewsItem["payload"], phone: string, type: LeadType) {
   const b = await latest(p.uri);
   if (!b || Date.parse(b.start) <= Date.now()) return;
   const s = await panelSettings();
   const website = p.questions_and_answers?.find((q) => /website|url|site/i.test(q.question))?.answer.trim() ?? "";
-  const id = row?.id ?? (await createLead({ name: p.name || "Unknown", hospital: p.name || "Booked in Calendly", website: /^https?:\/\/[^\s.]+\.[^\s]+$/.test(website) ? website.slice(0, 300) : "", industry: "other", industry_other: "", email: p.email ?? "", phone: phone.length === 10 ? `+91${phone}` : "", ...readAds({}) }, null, undefined, newId(), "Calendly")).record.id;
+  const id = row?.id ?? (await createLead({ name: p.name || "Unknown", hospital: p.name || "Booked in Calendly", website: /^https?:\/\/[^\s.]+\.[^\s]+$/.test(website) ? website.slice(0, 300) : "", industry: "other", industry_other: "", email: p.email ?? "", phone: phone.length === 10 ? `+91${phone}` : "", ...readAds({}) }, null, undefined, newId(), "Calendly", type)).record.id;
   let before: LeadRecord | undefined;
   const after = await change(id, (r) => {
     const live = liveCall(r);
@@ -356,7 +387,7 @@ async function adopt(row: Row | undefined, p: NewsItem["payload"], phone: string
       start: b.start, end: b.end, join: b.join, how: b.meet ? "meet" : x.how, rev: x.rev + 1, calendly: callFrom(b, s).calendly,
       ...(moved ? { was: [...(x.was ?? []), { start: x.start, at: new Date().toISOString(), by: "Visitor" }] } : {}),
     }));
-    return { ...(moved ? withCall(next, live.id, (x) => ({ mail: mailFor(s, x, "moved", "Visitor", live.start) })) : next), history: [...r.history, entry("Visitor", moved ? `Booked in Calendly instead, ${fullTime(b.start)}` : "Also booked in Calendly")] };
+    return { ...(moved ? withCall(next, live.id, (x) => ({ mail: mailFor(s, r, x, "moved", "Visitor", live.start) })) : next), history: [...r.history, entry("Visitor", moved ? `Booked in Calendly instead, ${fullTime(b.start)}` : "Also booked in Calendly")] };
   });
   if (before && after) await finish(before, after);
 }

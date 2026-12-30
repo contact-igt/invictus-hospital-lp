@@ -1,7 +1,7 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
 import { INDUSTRIES, INDUSTRY_KEYS } from "@/lib/industries";
-import { blocked, HOW_NAMES, HOWS, isDayOff, isOver, liveCall, money, REASONS, startsOn, takenBy, tellCancelled, tellMoved, type Call, type How } from "@/lib/crm";
+import { blocked, HOW_NAMES, HOWS, isDayOff, isOver, liveCall, money, REASONS, startsOn, takenBy, tellCancelled, tellMoved, TYPE_NAMES, typeOf, type Call, type How, type LeadType } from "@/lib/crm";
 import { addDays, clock, dayKey, dayName, hhmmOf, istTime, mondayOf, weekday } from "@/lib/times";
 import { Btn, Ic, Round } from "./bits";
 import { CallNotes } from "./CallNotes";
@@ -79,20 +79,21 @@ function CallDrawer({ d }: { d: Extract<Drawer, { k: "call" }> }) {
   const days = open6(from);
 
   // ---- Free times. Calendly's own open times count for its calls and for the owner, whose calendar it is.
+  const kind = r ? typeOf(r) : "website", inMonth = (m: string) => free[`${kind} ${m}`];
   const usesCalendly = conn.calendly.on && ((!!c?.calendly && !past) || f.who === settings.team[0].name);
   const [free, setFree] = useState<Record<string, { times: string[] | null; down?: string }>>({});
   const months = usesCalendly ? [...new Set([...days, f.day].filter(Boolean).map((x) => x.slice(0, 7)))].join() : "";
   useEffect(() => {
     let gone = false;
-    for (const m of months.split(",").filter((m) => m && !free[m])) {
-      fetch(`/api/team/panel?free=${m}`, { cache: "no-store" }).then((x) => x.json()).catch(() => ({ times: null, down: "Calendly didn’t answer." })).then((x) => !gone && setFree((o) => ({ ...o, [m]: x })));
+    for (const m of months.split(",").filter((m) => m && !inMonth(m))) {
+      fetch(`/api/team/panel?free=${m}&type=${kind}`, { cache: "no-store" }).then((x) => x.json()).catch(() => ({ times: null, down: "Calendly didn’t answer." })).then((x) => !gone && setFree((o) => ({ ...o, [`${kind} ${m}`]: x })));
     }
     return () => void (gone = true);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [months]);
-  const openIn = (day: string) => (usesCalendly ? free[day.slice(0, 7)]?.times ?? null : null);
-  const checking = usesCalendly && !!f.day && !free[f.day.slice(0, 7)];
-  const down = usesCalendly && f.day ? free[f.day.slice(0, 7)]?.down : undefined;
+  }, [months, kind]);
+  const openIn = (day: string) => (usesCalendly ? inMonth(day.slice(0, 7))?.times ?? null : null);
+  const checking = usesCalendly && !!f.day && !inMonth(f.day.slice(0, 7));
+  const down = usesCalendly && f.day ? inMonth(f.day.slice(0, 7))?.down : undefined;
   const taken = takenBy(rows);
   const why = (day: string, t: string, who = f.who) => blocked(settings, taken, { start: istTime(day, t), who, except: past ? "" : c?.id, now, open: c && !past && istTime(day, t) === c.start ? null : openIn(day) });
   const timesOf = (day: string) => {
@@ -134,12 +135,12 @@ function CallDrawer({ d }: { d: Extract<Drawer, { k: "call" }> }) {
     <>
       <div className="p-bd">
         <Head>{c ? "Change this call" : "Add a call"}</Head>
-        {r ? <p>{r.lead.hospital}, {r.lead.name}{c || d.lead ? null : <button type="button" className="p-lnk" style={{ marginLeft: 8 }} onClick={() => setLead("")}>Someone else</button>}</p> : (
+        {r ? <p>{r.lead.hospital}, {r.lead.name}{kind === "ads" ? `. ${TYPE_NAMES.ads}` : ""}{c || d.lead ? null : <button type="button" className="p-lnk" style={{ marginLeft: 8 }} onClick={() => setLead("")}>Someone else</button>}</p> : (
           <div className="p-fd" style={{ marginTop: 8 }}>
             <label htmlFor="who">Who is it with?</label>
             <select className="p-in" id="who" value="" onChange={(e) => (setLead(e.target.value), setWrong(""))}>
               <option value="">Choose a lead</option>
-              {rows.filter((x) => !x.lost && !x.spam && !(liveCall(x) && !isOver(liveCall(x)!, now))).map((x) => <option key={x.id} value={x.id}>{x.lead.hospital}, {x.lead.name}</option>)}
+              {rows.filter((x) => !x.lost && !x.spam && !(liveCall(x) && !isOver(liveCall(x)!, now))).map((x) => <option key={x.id} value={x.id}>{x.lead.hospital}, {x.lead.name}{typeOf(x) === "ads" ? ` (${TYPE_NAMES.ads})` : ""}</option>)}
             </select>
             <button type="button" className="p-lnk" style={{ marginTop: 10, minHeight: 44 }} onClick={() => open({ k: "add" })}>Not in the list? Add a lead</button>
           </div>
@@ -179,11 +180,11 @@ function CallDrawer({ d }: { d: Extract<Drawer, { k: "call" }> }) {
             </div>
             <Choice label="How" value={f.how} set={(how) => set({ how })} all={HOWS.map((h) => [h, HOW_NAMES[h]])} />
             <Choice label="Who takes it" value={f.who} set={(who) => set({ who, time: f.day && f.time && blocked(settings, taken, { start: istTime(f.day, f.time), who, except: past ? "" : c?.id, now }) === "taken" ? "" : f.time })} all={settings.team.map((m) => [m.name, m.name])} />
-            <div className="p-fd"><label htmlFor="cn">Note for this call</label><textarea className="p-in" id="cn" rows={2} maxLength={1000} placeholder="Only your team sees this" value={f.note} onChange={(e) => set({ note: e.target.value })} /></div>
+            <div className="p-fd"><label htmlFor="cn">Note for this call</label><textarea className="p-in" id="cn" rows={2} maxLength={1000} placeholder="Only your team sees this" value={f.note} onChange={(e) => set({ note: e.target.value })} />{kind === "ads" ? <p className="p-mu p-sm" style={{ marginTop: 5 }}>Totals only, no patient names.</p> : null}</div>
             {!c || moved || books ? <label className="p-ck" style={{ marginTop: 14 }}><input type="checkbox" checked={tell} onChange={(e) => setTell(e.target.checked)} />Tell {r?.lead.name ?? "them"} on WhatsApp</label> : null}
             {r && iso && tell && (moved || books) ? (
               <>
-                <div className="p-msg" style={{ marginTop: 8 }}>{tellMoved(r.lead.name, iso, f.how, moved)}</div>
+                <div className="p-msg" style={{ marginTop: 8 }}>{tellMoved(r.lead.name, iso, f.how, moved, kind)}</div>
                 <p className="p-mu p-sm">After you save, a button opens WhatsApp with this message. You press send.{moved && c?.calendly && conn.calendly.on ? " Calendly also emails them, once for the new time and once for the old one." : ""}</p>
               </>
             ) : null}
@@ -227,7 +228,7 @@ function Cancel({ d }: { d: Extract<Drawer, { k: "cancel" }> }) {
         <p>{r.lead.hospital}, {nearDay(dayKey(c.start), now)} at {clock(c.start)}</p>
         <Choice label="Why?" value={reason} set={setReason} all={REASONS.map((x) => [x as string, x])} />
         <label className="p-ck"><input type="checkbox" checked={tell} onChange={(e) => setTell(e.target.checked)} />Tell {r.lead.name} on WhatsApp</label>
-        {tell ? <div className="p-msg" style={{ marginTop: 8 }}>{tellCancelled(r.lead.name, c.start)}</div> : null}
+        {tell ? <div className="p-msg" style={{ marginTop: 8 }}>{tellCancelled(r.lead.name, c.start, typeOf(r))}</div> : null}
         <Wrong>{wrong}</Wrong>
       </div>
       <div className="p-fo"><Btn look="k" disabled={busy || !!wrong} onClick={go}>{busy ? "Saving…" : "Cancel the call"}</Btn><Btn onClick={shut}>Keep it</Btn></div>
@@ -264,15 +265,16 @@ function Won({ id }: { id: string }) {
 }
 
 function AddLead() {
-  const { send, shut, say, open } = usePanel();
+  const { send, shut, say, kind } = usePanel();
   const router = useRouter();
+  const [type, setType] = useState<LeadType>(kind || "website");
   const [f, setF] = useState<Record<string, string>>({ industry: "health" });
   const [busy, setBusy] = useState(false);
   const [wrong, setWrong] = useState<{ field?: string; text: string } | null>(null);
   const [same, setSame] = useState<{ id: string; name: string } | null>(null);
   const go = async (anyway = false) => {
     setBusy(true);
-    const got = await send({ do: "add", ...f, anyway });
+    const got = await send({ do: "add", ...f, ...(type === "ads" ? { industry: "health" } : {}), type, anyway });
     setBusy(false);
     if (got.same) return setSame(got.same);
     if (!got.ok) return setWrong({ field: got.field, text: got.error ?? "That wasn’t saved." });
@@ -288,9 +290,10 @@ function AddLead() {
       <div className="p-bd">
         <Head>Add a lead</Head>
         <p>For someone who phoned or wrote to you.</p>
+        <Choice label="Type" value={type} set={(t) => (setType(t), setSame(null))} all={[["website", TYPE_NAMES.website], ["ads", TYPE_NAMES.ads]]} />
         <div className="p-form">
-          {box("hospital", "Business", { autoFocus: true })}{box("name", "Person")}{box("phone", "Phone or WhatsApp", { inputMode: "tel" })}{box("email", "Email, if you have it", { inputMode: "email" })}{box("website", "Website, if they have one", { inputMode: "url" })}
-          <label>Industry<select className="p-in" value={f.industry} onChange={(e) => setF({ ...f, industry: e.target.value })}>{INDUSTRY_KEYS.map((k) => <option key={k} value={k}>{INDUSTRIES[k].option}</option>)}</select></label>
+          {box("hospital", type === "ads" ? "Hospital" : "Business", { autoFocus: true })}{box("name", "Person")}{box("phone", "Phone or WhatsApp", { inputMode: "tel" })}{box("email", "Email, if you have it", { inputMode: "email" })}{box("website", "Website, if they have one", { inputMode: "url" })}
+          {type === "ads" ? null : <label>Industry<select className="p-in" value={f.industry} onChange={(e) => setF({ ...f, industry: e.target.value })}>{INDUSTRY_KEYS.map((k) => <option key={k} value={k}>{INDUSTRIES[k].option}</option>)}</select></label>}
         </div>
         {same ? <div className="p-note" role="alert" style={{ marginTop: 18, marginBottom: 0 }}><span>This phone number is already saved for <b>{same.name}</b>.</span><Btn onClick={() => (shut(), router.push(`/team/lead/${same.id}`))}>Open it</Btn></div> : null}
         <Wrong>{wrong && !wrong.field ? wrong.text : undefined}</Wrong>

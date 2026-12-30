@@ -1,0 +1,44 @@
+/* The ads audit's booking page. Builds on app/book/book.css. */
+.ba { font-size: 18px; line-height: 1.5; }
+.ba .bp { background: #fff; }
+.ba .bs { padding: clamp(22px, 3.4cqi, 48px); gap: 40px; }
+.sky-ba img { object-position: 45% 60%; }
+.sky-ba::after { background: linear-gradient(180deg, #003D3AD9, #00474380 55%, #003D3AE6); }
+.ba .bs h1 { font-size: clamp(38px, 4.4cqi, 64px); }
+.ba .bs ul { margin-top: 28px; gap: 18px; }
+.ba .bs-foot { font-size: 18px; }
+.ba .bs-foot a { color: #fff; text-underline-offset: 4px; display: inline-block; padding: 9px 0; margin: -9px 0; }
+.ba .bm { padding: clamp(28px, 5cqi, 76px) clamp(12px, 5cqi, 80px); }
+.ba-in { width: 100%; max-width: 660px; }
+.ba-in h2 { font-size: clamp(29px, 2.7cqi, 38px); line-height: 1.12; font-weight: 600; letter-spacing: -.03em; margin: 0; max-width: none; }
+.ba-in h2:focus { outline: none; }
+.ba-g { color: var(--quiet); }
+.ba-last { font-weight: 700; font-size: 16px; color: var(--quiet); margin-bottom: 4px; }
+.ba-in .notice { margin-top: 18px; }
+.ba-month { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 0 20px; margin-top: 26px; font-weight: 700; }
+.ba-month > span { display: flex; gap: 22px; }
+.ba-time { font-weight: 700; margin-top: 28px; }
+.ba-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; margin-top: 14px; }
+.ba-grid button { min-height: 56px; padding: 6px; border: 1px solid #788F86; border-radius: 20px; background: #fff; color: var(--ink); font-size: 16px; font-weight: 700; line-height: 1.25; cursor: pointer; }
+.ba-grid.days button { min-height: 76px; }
+.ba-grid b { display: block; font-size: 22px; }
+.ba-grid button:hover { background: #E6F4EE; }
+.ba-grid button[aria-pressed=true] { background: var(--ink); border-color: var(--ink); color: #fff; }
+.ba-go { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 26px; margin-top: 32px; }
+.ba-in .btn { min-height: 60px; padding: 0 28px; border-radius: 30px; font-size: 18px; }
+.ba-link { display: inline-flex; align-items: center; min-height: 48px; padding: 0; border: 0; background: none; color: #00573F; font-size: 17px; font-weight: 700; text-decoration: underline; text-underline-offset: 4px; cursor: pointer; }
+.ba-link:hover { color: var(--deep); }
+.ba-link:disabled { color: #71857D; text-decoration: none; cursor: default; }
+.ba-rows { margin: 26px 0 0; }
+.ba-rows div { display: flex; justify-content: space-between; gap: 20px; padding: 17px 0; border-top: 1px solid #DCE7E2; }
+.ba-rows dt { color: var(--quiet); }
+.ba-rows dd { margin: 0; font-weight: 700; text-align: right; overflow-wrap: anywhere; }
+.ba-rows a { color: #00573F; display: inline-block; padding: 9px 0; margin: -9px 0; }
+.ba-ready { background: #DDF4EA; border-radius: 28px; padding: 26px 28px; margin-top: 18px; }
+.ba-ready h2 { font-size: 23px; }
+.ba-ready ol { margin-top: 12px; padding-left: 1.2em; list-style: decimal; font-weight: 600; }
+.ba-ready li { padding: 5px 0; }
+.ba-ready p { font-size: 16px; margin-top: 8px; }
+@container (max-width: 1000px) { .ba .bp { min-height: 0; } .ba .bs { gap: 26px; } .ba .bs ul { display: none; } }
+@container (max-width: 720px) { .ba .bm { padding: 36px 12px 48px; } }
+@container (max-width: 560px) { .ba-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); } .ba-in .btn { width: 100%; } }

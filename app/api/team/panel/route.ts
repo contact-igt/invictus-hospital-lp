@@ -2,7 +2,8 @@ import { NextResponse } from "next/server";
 import { normaliseSite } from "@/lib/audit";
 import { calendlyReady, freeTimes, inPlainWords, subscribe } from "@/lib/calendly";
 import { hold, housekeeping, Refused, retryLeftover, retryMail, settle, shownRows, toGoogle, undo } from "@/lib/changes";
-import { comingUp, type Change, type Settings } from "@/lib/crm";
+import { OUTCOMES, withAnswer } from "@/lib/ads-audit";
+import { comingUp, typeOf, type Change, type Settings } from "@/lib/crm";
 import { looksLikeWebsite, phoneDigits, readAds, text } from "@/lib/details";
 import { emailTest } from "@/lib/email";
 import { disconnect, testEvent } from "@/lib/google";
@@ -30,7 +31,7 @@ export async function GET(req: Request) {
     if (!isMonth(month)) return say({ error: "Unknown month" }, 400);
     if (!calendlyReady()) return say({ times: null });
     try {
-      return say({ times: await freeTimes(month) });
+      return say({ times: await freeTimes(month, false, q.get("type") === "ads" ? "ads" : "website") });
     } catch (e) {
       return say({ times: null, down: inPlainWords(e) });
     }
@@ -111,6 +112,18 @@ export async function POST(req: Request) {
         later(() => toGoogle(id));
         return done();
       }
+      case "ads": { // one answer in the notes for an ads audit
+        let known = true;
+        const r = await change(id, (r) => {
+          const ads = typeOf(r) === "ads" ? withAnswer(r.ads, body.key, body.value) : null;
+          known = !!ads;
+          if (!ads) return null;
+          const chose = body.key === "outcome" && ads.outcome !== r.ads?.outcome;
+          return { ...r, ads, history: chose ? [...r.history, entry(me, ads.outcome ? OUTCOMES[ads.outcome] : "Result of the audit removed")] : r.history };
+        });
+        if (!r) return no("We couldn’t find this lead.", 404);
+        return known ? done() : no("That wasn’t saved. Reload the page and try again.");
+      }
       case "told":
         await change(id, (r) => ({ ...r, calls: r.calls.map((c) => (c.id === callId ? { ...c, tell: undefined } : c)), history: body.skip === true ? r.history : [...r.history, entry(me, "Opened the message on WhatsApp")] }));
         return done();
@@ -135,9 +148,10 @@ export async function POST(req: Request) {
         if (!/^[6-9]\d{9}$/.test(phone)) return wrong("phone", "Type a 10-digit phone number.");
         if (email && !/^[^\s@,;<>"]+@[^\s@,;<>"]+\.[^\s@.,;<>"]{2,}$/.test(email)) return wrong("email", "Check the email address.");
         if (site && !looksLikeWebsite(site)) return wrong("website", "Check the website address.");
-        const same = (await leadRows()).find((r) => phoneDigits(r.lead.phone) === phone);
+        const type = body.type === "ads" ? "ads" : "website";
+        const same = (await leadRows()).find((r) => phoneDigits(r.lead.phone) === phone && typeOf(r) === type);
         if (same && body.anyway !== true) return say({ same: { id: same.id, name: same.lead.hospital } }, 409);
-        const { record, kept } = await createLead({ name, hospital, phone: `+91${phone}`, email, website: site ? normaliseSite(site) : "", industry: toIndustry(body.industry), industry_other: "", ...readAds({}) }, null, undefined, undefined, me);
+        const { record, kept } = await createLead({ name, hospital, phone: `+91${phone}`, email, website: site ? normaliseSite(site) : "", industry: toIndustry(body.industry), industry_other: "", ...readAds({}) }, null, undefined, undefined, me, type);
         return kept ? done({ added: record.id }) : no("That wasn’t saved. Please try again.", 500);
       }
       case "hours": {

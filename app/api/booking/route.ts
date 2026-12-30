@@ -15,15 +15,15 @@ export type Booked = Pick<Booking, "start" | "end" | "reschedule" | "meet">;
 const forVisitor = ({ start, end, reschedule, meet }: Booking): Booked => ({ start, end, reschedule: /^https:\/\/calendly\.com\//.test(reschedule) ? reschedule : "", meet });
 const say = (body: object, status = 200) => NextResponse.json(body, { status, headers: { "cache-control": "no-store" } });
 
-/** Free times for one month. Empty means Calendly has none, an error means we don't know. */
+/** Free times for one month, for a website report call or, with `type=ads`, an ads audit. Empty means Calendly has none, an error means we don't know. */
 export async function GET(req: Request) {
-  const month = new URL(req.url).searchParams.get("month");
+  const q = new URL(req.url).searchParams, month = q.get("month"), type = q.get("type") === "ads" ? "ads" : "website";
   const now = dayKey(new Date().toISOString()).slice(0, 7);
   if (!isMonth(month) || month < now || month > addMonths(now, 6)) return say({ error: "Unknown month" }, 400);
-  if (!calendlyReady()) return say({ error: "down" }, 503);
+  if (!calendlyReady(type)) return say({ error: "down" }, 503);
   if (lookingTooMuch(ipOf(req.headers))) return say({ error: "down" }, 429);
   try {
-    const [times, cant] = await Promise.all([freeTimes(month), visitorCant()]);
+    const [times, cant] = await Promise.all([freeTimes(month, false, type), visitorCant()]);
     return say({ times: times.filter((t) => !cant(t)) });
   } catch (e) {
     console.error("Free times", e instanceof Error ? e.message : e);

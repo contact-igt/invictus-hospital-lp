@@ -1,10 +1,11 @@
 "use client";
 import Link from "next/link";
 import { useState } from "react";
-import { allCalls, blocked, HOW_NAMES, isDayOff, isOver, startsOn, type Call, type Row } from "@/lib/crm";
+import { allCalls, blocked, HOW_NAMES, isDayOff, isOver, startsOn, TYPE_NAMES, typeOf, type Call, type Row } from "@/lib/crm";
 import { addDays, clock, dayKey, dayName, hhmmOf, istTime, mondayOf, weekday } from "@/lib/times";
 import { Btn, Ic, LeadLink, Round, Tag } from "./bits";
 import { CallNotes } from "./CallNotes";
+import { Kind, KindFilter, ofKind } from "./Kind";
 import { usePanel } from "./state";
 import { longDay } from "./Today";
 
@@ -12,7 +13,8 @@ const dayMonth = (day: string) => dayName(`${day}T06:00:00Z`).split(", ")[1];
 const look = (c: Call, now: number) => (c.state === "missed" ? "p-miss" : c.state === "came" ? "p-done" : isOver(c, now) ? "p-ask" : "p-up");
 
 export function Calls() {
-  const { rows, settings, now, open } = usePanel();
+  const { rows: every, kind, settings, now, open } = usePanel();
+  const rows = ofKind(every, kind);
   const today = dayKey(new Date(now).toISOString());
   const all = allCalls(rows).filter(({ call }) => call.state !== "cancelled");
   const [week, setWeek] = useState(() => {
@@ -37,7 +39,7 @@ export function Calls() {
     return (
       <div className="p-cr" key={c.id}>
         <div className="p-h">{clock(c.start)}</div>
-        <div><LeadLink id={row.id} name={row.lead.hospital} /><p className="p-mu p-sm">{row.lead.name}, {HOW_NAMES[c.how]}, with {c.who}</p></div>
+        <div><LeadLink id={row.id} name={row.lead.hospital} /><p className="p-mu p-sm">{row.lead.name}, {HOW_NAMES[c.how]}, with {c.who}</p><Kind r={row} /></div>
         <div className="p-ac">{c.state === "up" && !isOver(c, now) ? <><Btn onClick={edit}>Change</Btn>{Date.parse(c.start) > now ? <Btn look="r" onClick={() => open({ k: "cancel", lead: row.id, call: c.id })}>Cancel</Btn> : null}</> : c.state === "up" ? <Btn look="k" onClick={edit}>Did they come?</Btn> : c.state === "missed" ? <><Tag look="miss" icon="warn">Didn’t come</Tag><Btn onClick={edit}>Book again</Btn></> : <><Tag look="booked" icon="ok">Call done</Tag><Btn onClick={edit}>Edit</Btn></>}</div>
         {c.tell || c.leftover || c.differs || c.mail?.some((m) => m.state === "failed") || row.failed ? <div style={{ gridColumn: "1/-1" }}><CallNotes r={row} c={c} /></div> : null}
       </div>
@@ -46,6 +48,7 @@ export function Calls() {
   return (
     <>
       <header className="p-hd"><div><small>{count} {count === 1 ? "call" : "calls"} in this week</small><h1>Calls</h1></div><Link className="p-b" href="/team/settings">Call hours</Link><Btn look="k" onClick={() => open({ k: "call" })}><Ic i="plus" s={19} />Add a call</Btn></header>
+      <KindFilter />
       {untimed.length ? <div className="p-note p-fine"><span>Booked in Calendly’s own window. See the time in Calendly: {untimed.map((r, i) => <span key={r.id}>{i ? ", " : ""}<Link className="p-lnk" href={`/team/lead/${r.id}`} prefetch={false}>{r.lead.hospital}</Link></span>)}</span></div> : null}
       <div className="p-fl">
         <Round icon="back" label="Week before" onClick={() => setWeek(addDays(week, -7))} /><h2 style={{ whiteSpace: "nowrap" }}>{dayMonth(days[0])} to {dayMonth(days.at(-1)!)}</h2><Round icon="fwd" label="Week after" onClick={() => setWeek(addDays(week, 7))} />
@@ -64,7 +67,7 @@ export function Calls() {
                 const why = blocked(settings, [], { start: istTime(d, t), who: "", now });
                 return (
                   <div key={`${d}${t}`} className={`p-sl ${why ? "p-pa" : ""}`}>
-                    {here.map(({ row, call: c }) => <button type="button" key={c.id} className={`p-ev ${look(c, now)}`} title={`${row.lead.hospital}, ${clock(c.start)}, ${c.who}`} aria-label={`${row.lead.hospital}, ${dayName(c.start)} at ${clock(c.start)}, with ${c.who}${c.state === "missed" ? ", didn’t come" : c.state === "came" ? ", call done" : ""}`} onClick={() => open({ k: "call", lead: row.id, call: c.id })}>{row.lead.hospital}</button>)}
+                    {here.map(({ row, call: c }) => <button type="button" key={c.id} className={`p-ev ${look(c, now)} ${typeOf(row) === "ads" ? "p-ads" : ""}`} title={`${row.lead.hospital}, ${TYPE_NAMES[typeOf(row)]}, ${clock(c.start)}, ${c.who}`} aria-label={`${row.lead.hospital}, ${TYPE_NAMES[typeOf(row)]}, ${dayName(c.start)} at ${clock(c.start)}, with ${c.who}${c.state === "missed" ? ", didn’t come" : c.state === "came" ? ", call done" : ""}`} onClick={() => open({ k: "call", lead: row.id, call: c.id })}>{typeOf(row) === "ads" ? <small>Ads</small> : null}{row.lead.hospital}</button>)}
                     {!here.length && !why ? <button type="button" className="p-ad" aria-label={`Add a call on ${dayName(`${d}T06:00:00Z`)} at ${clock(istTime("2027-01-04", t))}`} onClick={() => goNew(d, t)}>+</button> : null}
                   </div>
                 );
