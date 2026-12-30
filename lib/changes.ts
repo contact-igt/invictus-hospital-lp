@@ -8,7 +8,7 @@ import {
 } from "./crm";
 import { phoneDigits, readAds } from "./details";
 import { emailBroken, emailCall, emailReady, emailUntimed, emailVisitor, visitorEmailReady } from "./email";
-import { eventFor, eventId, googleLink, GoogleError, markBroken, putEvent, removeEvent, wantsEvent } from "./google";
+import { eventFor, eventId, googleLink, googleReady, GoogleError, markBroken, putEvent, removeEvent, wantsEvent } from "./google";
 import { later, pace, pause } from "./later";
 import { change, createLead, deliver, entry, leadRows, readLead, type LeadRecord } from "./lead";
 import { panelSettings } from "./settings";
@@ -215,8 +215,12 @@ export async function flush(id: string) {
     }
   });
 }
+/** Notes that the connection to Google ended, and tells the team once. Other errors pass by. */
+export async function googleFailed(e: unknown) {
+  if (e instanceof GoogleError && e.kind === "gone" && (await markBroken())) await emailBroken();
+}
 export async function toGoogle(id: string) {
-  const link = await googleLink();
+  const link = googleReady() ? await googleLink() : null;
   if (!link || link.broken) return;
   await inTurn(`google-${id}`, async () => {
     const [r, s] = await Promise.all([readLead(id), panelSettings()]);
@@ -227,14 +231,14 @@ export async function toGoogle(id: string) {
         if (wantsEvent(c)) {
           const { event, sum } = eventFor(r!, c, s);
           if (c.google?.ok && c.google.sum === sum) continue;
-          const join = await putEvent(gid, event, c.how === "meet", !!c.join, () => pause(pace.link));
-          edit = { google: { id: gid, sum, ok: true }, join: c.how === "meet" ? join ?? c.join : undefined };
+          const join = await putEvent(gid, event, c.how === "meet", !!c.join, () => pause(pace.link), !!c.invite);
+          edit = { google: { id: gid, sum, start: c.start, ok: true }, join: c.how === "meet" ? join ?? c.join : undefined };
         } else if (c.google && (c.state === "cancelled" || c.calendly)) {
-          await removeEvent(gid); // also when we don't know if the first try reached Google
+          await removeEvent(gid, !!c.invite && c.state === "cancelled"); // also when we don't know if the first try reached Google
           edit = { google: undefined };
         }
       } catch (e) {
-        if (e instanceof GoogleError && e.kind === "gone" && (await markBroken())) await emailBroken();
+        await googleFailed(e);
         edit = { google: { ...c.google, ok: false, why: e instanceof Error ? e.message : "", tried: Date.now() } };
       }
       if (edit) await change(id, (x) => withCall(x, c.id, () => edit!));
@@ -243,13 +247,16 @@ export async function toGoogle(id: string) {
 }
 
 // ---- Bookings, moves and cancellations made outside the panel
-const callFrom = (b: Booking, s: Settings, id = newId()): Call => ({ id, start: b.start, end: b.end, how: b.meet ? "meet" : "phone", who: owner(s), state: "up", rev: 1, calendly: { invitee: b.invitee, event: b.event, reschedule: b.reschedule, inGoogle: b.inGoogle }, join: b.join });
+const callFrom = (b: Booking, s: Settings): Call => ({
+  id: b.own?.id ?? newId(), start: b.start, end: b.end, how: b.meet ? "meet" : "phone", who: owner(s), state: "up", rev: 1, join: b.join,
+  ...(b.own ? { invite: true, google: b.own.google } : { calendly: { invitee: b.invitee, event: b.event, reschedule: b.reschedule, inGoogle: b.inGoogle } }),
+});
 function add(r: LeadRecord, b: Booking, s: Settings, by: string, note?: string): LeadRecord {
   const c = callFrom(b, s);
   c.mail = mailFor(s, r, c, "booked", by);
   return { ...r, note: note || r.note, untimed: false, handled: false, lost: false, spam: false, follow: undefined, stage: STAGES.indexOf(r.stage) < 2 ? "booked" : r.stage, calls: [...r.calls, c], history: [...r.history, entry(by, `Call booked for ${fullTime(b.start)}`)] };
 }
-/** The visitor books on our page. `make` asks Calendly, and runs only if there is no call yet. */
+/** The visitor books on our page. `make` asks Calendly or Google, and runs only if there is no call yet. */
 export async function visitorBooks(id: string, make: (r: LeadRecord) => Promise<Booking>, note?: string): Promise<Booking | null> {
   const s = await panelSettings();
   let before: LeadRecord | undefined;
@@ -272,7 +279,8 @@ export async function visitorMoves(id: string, start: string, make: (r: LeadReco
     if (c.start === start) return null; // the same time again, such as a second tap
     const booking = await make(r, c.how);
     before = r;
-    let next = apply(r, { do: "edit", call: c.id, rev: c.rev, start, how: c.how, who: owner(s), note: c.note ?? "", tell: false }, { by: "Visitor", at: new Date().toISOString(), callId: c.id, len: s.len, booking });
+    let next = apply(r, { do: "edit", call: c.id, rev: c.rev, start, how: c.how, who: owner(s), note: c.note ?? "", tell: false }, { by: "Visitor", at: new Date().toISOString(), callId: c.id, len: s.len, booking: booking.own ? undefined : booking });
+    if (booking.own) next = withCall(next, c.id, (x) => ({ google: booking.own!.google, join: booking.join ?? x.join }));
     next = withCall(next, c.id, (x) => ({ mail: mailFor(s, r, x, "moved", "Visitor", c.start) }));
     if (!c.calendly) return next;
     const old = { event: c.calendly.event, start: c.start };
@@ -423,7 +431,7 @@ export async function housekeeping(rows: Row[], all = false) {
   for (const r of rows) {
     if (r.pending && (r.pending.running ? now - r.pending.running > STUCK : now > r.pending.until + 3_000)) jobs.push(() => settle(r.id));
     const late = r.calls.some((c) => c.mail?.some((m) => m.state === "todo" && now - Date.parse(m.at) > 60_000));
-    const google = linked && !linked.broken && r.calls.some((c) => (wantsEvent(c, now) ? !c.google?.ok : c.google && (c.state === "cancelled" || c.calendly)) && now - (c.google?.tried ?? 0) > 120_000);
+    const google = linked && !linked.broken && r.calls.some((c) => (wantsEvent(c, now) ? !c.google?.ok || (!!c.google.start && c.google.start !== c.start) : c.google && (c.state === "cancelled" || c.calendly)) && now - (c.google?.tried ?? 0) > 120_000);
     if (late || google) jobs.push(() => flush(r.id));
   }
   if (calendlyReady()) {

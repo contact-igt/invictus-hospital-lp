@@ -393,7 +393,7 @@ test("connecting Google: only the right account, the key is encrypted, upcoming 
   const state = () => new URL(connectUrl()).searchParams.get("state")!;
   google.email = "someone.else@example.com";
   assert.equal(await connect("good", state()), "wrong");
-  assert.ok(!readdirSync(folder).includes("google-link.json") && google.revoked.includes("very-secret-refresh"));
+  assert.ok(!readdirSync(folder).includes("google-calendar.json") && google.revoked.includes("very-secret-refresh"));
   google.email = "owner@example.com";
   assert.equal(await connect("good", `${Date.now()}.forged`), "failed");
   google.scope = "";
@@ -405,7 +405,7 @@ test("connecting Google: only the right account, the key is encrypted, upcoming 
   await quiet();
   assert.match(res.headers.get("location")!, /\/team\/settings\?google=ok$/);
   assert.equal(google.live().length, 1);
-  assert.ok(!readFileSync(path.join(folder, "google-link.json"), "utf8").includes("very-secret-refresh"));
+  assert.ok(!readFileSync(path.join(folder, "google-calendar.json"), "utf8").includes("very-secret-refresh"));
   const seen = await (await panelGet(new Request("http://localhost/api/team/panel", { headers: { cookie: cookie() } }))).text();
   assert.ok(!/very-secret|app-secret|test-token/.test(seen));
   // The connection ends: one email, and the panel says so. The call itself is safe.

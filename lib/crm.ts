@@ -12,7 +12,7 @@ export const TYPE_NAMES: Record<LeadType, string> = { website: "Website check", 
 /** Leads saved before there were two types are website checks. */
 export const typeOf = (r: { type?: LeadType }): LeadType => (r.type === "ads" ? "ads" : "website");
 export type Status = "no_booking" | "asked_whatsapp" | "booked";
-export type Booking = { start: string; end: string; invitee: string; event: string; reschedule: string; meet: boolean; join?: string; inGoogle?: boolean };
+export type Booking = { start: string; end: string; invitee: string; event: string; reschedule: string; meet: boolean; join?: string; inGoogle?: boolean; /** Booked in our own Google Calendar, without Calendly. */ own?: { id: string; google: Call["google"] } };
 
 export const STAGES = ["new", "contacted", "booked", "proposal", "won"] as const;
 export type Stage = (typeof STAGES)[number];
@@ -43,7 +43,10 @@ export type Call = {
   /** Something in Calendly that no longer matches this call. */
   differs?: string;
   join?: string;
-  google?: { id?: string; sum?: string; ok: boolean; why?: string; tried?: number };
+  /** `start`: the time Google Calendar has. */
+  google?: { id?: string; sum?: string; start?: string; ok: boolean; why?: string; tried?: number };
+  /** The visitor picked this time themselves, so Google sends them the invitation and every change. */
+  invite?: boolean;
   mail?: CallMail[];
   /** The message that still has to be sent to the person on WhatsApp. */
   tell?: string;

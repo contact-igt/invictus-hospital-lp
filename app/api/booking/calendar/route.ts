@@ -13,7 +13,8 @@ export async function GET(req: Request) {
     return file(calendarFile({ id: r.id, start: c.start, end: c.end, meet: c.meet, words: CALENDAR_WORDS(c.join) }), "invictus-ads-audit.ics");
   }
   const record = await visitLead(visitToken(req.headers.get("cookie")));
-  if (!record?.booking) return new Response("We couldn’t find your booking. The details are in your email from Calendly.", { status: 404, headers: { "content-type": "text/plain; charset=utf-8" } });
-  const { start, end, meet } = record.booking;
-  return file(calendarFile({ id: record.id, start, end, meet }), "invictus-report-call.ics");
+  if (!record?.booking) return new Response("We couldn’t find your booking. The details are in your email.", { status: 404, headers: { "content-type": "text/plain; charset=utf-8" } });
+  const { start, end, meet, invitee, join } = record.booking;
+  const words = invitee ? undefined : { title: "Website report call with Invictus", details: join ? `Meeting link: ${join}` : "The joining details are in your calendar invitation.", place: join };
+  return file(calendarFile({ id: record.id, start, end, meet, words }), "invictus-report-call.ics");
 }

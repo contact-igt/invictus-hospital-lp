@@ -1,11 +1,13 @@
-// Puts calls that aren't in Calendly into the owner's Google Calendar.
+// Puts calls that aren't in Calendly into the owner's Google Calendar, and reads when the owner is busy.
 // The key Google gives us is kept encrypted, and never reaches the browser or the logs.
 import { createCipheriv, createDecipheriv, createHash, createHmac, randomBytes, scryptSync, timingSafeEqual } from "node:crypto";
-import { HOW_NAMES, isOver, typeOf, type Call, type Settings } from "./crm";
+import { HOW_NAMES, HOW_WORDS, isOver, nicePhone, typeOf, type Call, type Settings } from "./crm";
 import { messageLines } from "./email";
+import { ASK_BOOKING, CALENDAR_WORDS, PHONE } from "./hospital-ads";
 import { siteUrl, type LeadRecord } from "./lead";
 import { forget, read, write } from "./store";
 import { addDays, dayKey, istTime } from "./times";
+import { whatsappLink } from "./whatsapp";
 
 const SCOPE = "https://www.googleapis.com/auth/calendar.events";
 const ACCOUNTS = () => process.env.GOOGLE_ACCOUNTS_URL || "https://accounts.google.com";
@@ -18,7 +20,9 @@ export const googleReady = () => !!app() && !!calendarEmail();
 
 type Link = { email: string; key: string; since: string; broken?: { at: string; told?: boolean } };
 const YEARS = 10 * 365 * 86_400;
-export const googleLink = () => read<Link>("google-link");
+/** Not the older name "google-link": a site that shares this database but has no Google keys would mark that one as broken. */
+const LINK = "google-calendar";
+export const googleLink = () => read<Link>(LINK);
 const lockKey = () => scryptSync(app()?.secret ?? "", "invictus-google-key", 32);
 function lock(text: string): string {
   const iv = randomBytes(12), c = createCipheriv("aes-256-gcm", lockKey(), iv);
@@ -82,7 +86,7 @@ export async function connect(code: string, state: string): Promise<Connected> {
     if (!t.scope?.split(" ").includes(SCOPE)) return "permission";
     if (!t.refresh_token) return "failed";
     held = null;
-    return (await write("google-link", { email: calendarEmail(), key: lock(t.refresh_token), since: new Date().toISOString() } satisfies Link, YEARS)) ? "ok" : "failed";
+    return (await write(LINK, { email: calendarEmail(), key: lock(t.refresh_token), since: new Date().toISOString() } satisfies Link, YEARS)) ? "ok" : "failed";
   } catch (e) {
     console.error("Google sign-in", e instanceof Error ? e.message : "failed");
     return "failed";
@@ -91,7 +95,7 @@ export async function connect(code: string, state: string): Promise<Connected> {
 export async function disconnect() {
   const link = await googleLink();
   held = null;
-  await forget("google-link");
+  await forget(LINK);
   if (link) try {
     await revoke(unlock(link.key));
   } catch {}
@@ -100,7 +104,7 @@ export async function disconnect() {
 export async function markBroken(): Promise<boolean> {
   const link = await googleLink();
   if (!link || link.broken) return false;
-  await write("google-link", { ...link, broken: { at: new Date().toISOString() } }, YEARS);
+  await write(LINK, { ...link, broken: { at: new Date().toISOString() } }, YEARS);
   return true;
 }
 
@@ -120,8 +124,10 @@ async function access(): Promise<string> {
   held = { key: link.key, token: t.access_token, until: Date.now() + (t.expires_in - 120) * 1000 };
   return t.access_token;
 }
-type GEvent = { id: string; status?: string; hangoutLink?: string };
-async function call(method: string, path: string, body?: unknown, again = true): Promise<GEvent | null> {
+type GTime = { dateTime?: string; date?: string };
+type GEvent = { id: string; status?: string; hangoutLink?: string; transparency?: string; eventType?: string; start?: GTime; end?: GTime; attendees?: { self?: boolean; responseStatus?: string }[] };
+type GList = { items?: GEvent[]; nextPageToken?: string };
+async function call<T = GEvent>(method: string, path: string, body?: unknown, again = true): Promise<T | null> {
   const bearer = await access();
   let res: Response;
   try {
@@ -131,21 +137,64 @@ async function call(method: string, path: string, body?: unknown, again = true):
   }
   if (res.status === 401 && again) {
     held = null;
-    return call(method, path, body, false);
+    return call<T>(method, path, body, false);
   }
   if (res.status === 404 || res.status === 410) throw new GoogleError("missing", "The event isn’t there.");
   if (res.status === 409) throw new GoogleError("exists", "The event is already there.");
   if (!res.ok) throw new GoogleError(res.status === 401 ? "gone" : "down", `Google Calendar answered ${res.status}.`);
-  return res.status === 204 ? null : ((await res.json().catch(() => null)) as GEvent | null);
+  return res.status === 204 ? null : ((await res.json().catch(() => null)) as T | null);
 }
 const missing = (kind: GoogleError["kind"]) => (e: unknown) => {
   if (e instanceof GoogleError && e.kind === kind) return null;
   throw e;
 };
 
+// ---- When the owner is busy
+export type Busy = { id: string; start: string; end: string };
+let seen = new Map<string, { at: number; busy: Busy[] }>();
+export const forgetBusy = () => void (seen = new Map());
+/** Times taken in the owner's own calendar. Only the times are asked for, never what an event is about. */
+export async function busyTimes(from: string, to: string, fresh = false): Promise<Busy[]> {
+  const before = seen.get(from);
+  if (before && !fresh && Date.now() - before.at < 45_000) return before.busy;
+  const busy: Busy[] = [];
+  for (let page: string | undefined = "", n = 0; page !== undefined; n++) {
+    if (n === 10) throw new GoogleError("down", "The calendar has too many events to read.");
+    const q: URLSearchParams = new URLSearchParams({ timeMin: from, timeMax: to, singleEvents: "true", maxResults: "2500", fields: "nextPageToken,items(id,status,transparency,eventType,start,end,attendees(self,responseStatus))", ...(page ? { pageToken: page } : {}) });
+    const said: GList | null = await call<GList>("GET", `?${q}`);
+    if (!said) throw new GoogleError("down", "Google Calendar’s answer couldn’t be read."); // never guess that a day is free
+    for (const e of said.items ?? []) {
+      if (e.status === "cancelled" || e.transparency === "transparent" || e.eventType === "workingLocation" || e.attendees?.some((a) => a.self && a.responseStatus === "declined")) continue;
+      const time = (t?: GTime) => (t?.dateTime ? new Date(t.dateTime).toISOString() : t?.date ? istTime(t.date, "00:00") : "");
+      const start = time(e.start), end = time(e.end);
+      if (start && end) busy.push({ id: e.id, start, end });
+    }
+    page = said.nextPageToken;
+  }
+  seen.set(from, { at: Date.now(), busy });
+  return busy;
+}
+
 /** Always the same for the same call, so trying again can never add a second event. Google allows 0-9 and a-v. */
 export const eventId = (callId: string) => `c${createHash("sha256").update(callId).digest("hex").slice(0, 40)}`;
+const withSum = (event: object, c: Call) => ({ event, sum: createHash("sha256").update(JSON.stringify([event, c.how])).digest("hex").slice(0, 16) });
+/** The visitor reads this one, so it never holds the team's notes, findings or links. */
+function invitationFor(r: LeadRecord, c: Call) {
+  const ads = typeOf(r) === "ads";
+  return {
+    summary: `${ads ? CALENDAR_WORDS().title : "Website report call with Invictus Global Tech"}: ${r.lead.hospital}`,
+    start: { dateTime: c.start, timeZone: "Asia/Kolkata" }, end: { dateTime: c.end, timeZone: "Asia/Kolkata" },
+    description: [
+      c.how === "meet" ? "We meet on Google Meet. The link is in this invitation." : `We’ll call you ${HOW_WORDS[c.how]} on ${nicePhone(r.lead.phone)}.`,
+      ads ? `${CALENDAR_WORDS().details}\nPlease don’t send patient names, medical records or passwords.` : "We look at your website together.",
+      `Need another time? Message us on WhatsApp: ${whatsappLink(ads ? ASK_BOOKING : "Hello Invictus, I’d like to change the time of my call.")}\nOr call ${PHONE.text}.`,
+    ].join("\n\n"),
+    attendees: [{ email: r.lead.email, displayName: r.lead.name }], guestsCanInviteOthers: false,
+    reminders: { useDefault: false, overrides: [{ method: "popup", minutes: 1440 }, { method: "popup", minutes: 15 }] },
+  };
+}
 export function eventFor(r: LeadRecord, c: Call, s: Settings) {
+  if (c.invite && r.lead.email) return withSum(invitationFor(r, c), c);
   const helper = c.who !== s.team[0]?.name ? `, with ${c.who}` : "";
   const event = {
     summary: `${typeOf(r) === "ads" ? "Ads audit call" : "Website call"}: ${r.lead.hospital} (${r.lead.name})${helper}`,
@@ -153,16 +202,16 @@ export function eventFor(r: LeadRecord, c: Call, s: Settings) {
     description: [`${HOW_NAMES[c.how]}`, ...messageLines(r), c.note && `Notes: ${c.note}`, r.notes && `About them: ${r.notes}`, `Open in the panel: ${siteUrl()}/team/lead/${r.id}`].filter(Boolean).join("\n"),
     reminders: { useDefault: false, overrides: [{ method: "popup", minutes: 1440 }, { method: "popup", minutes: 15 }] },
   };
-  return { event, sum: createHash("sha256").update(JSON.stringify([event, c.how])).digest("hex").slice(0, 16) };
+  return withSum(event, c);
 }
 /** Calls the panel looks after itself. Calendly adds its own. */
 export const wantsEvent = (c: Call, now = Date.now()) => c.state === "up" && !c.calendly && !isOver(c, now);
 
-/** Adds or updates the one event of this call. Gives back the Meet link when there is one. */
-export async function putEvent(id: string, event: object, meet: boolean, hasLink: boolean, wait: () => Promise<void>): Promise<string | undefined> {
+/** Adds or updates the one event of this call. With `invited`, Google emails the visitor about it. Gives back the Meet link when there is one. */
+export async function putEvent(id: string, event: object, meet: boolean, hasLink: boolean, wait: () => Promise<void>, invited = false): Promise<string | undefined> {
   const conferenceData = meet ? (hasLink ? undefined : { createRequest: { requestId: `${id}-${Date.now()}`, conferenceSolutionKey: { type: "hangoutsMeet" } } }) : null;
   const body = { ...event, status: "confirmed", ...(conferenceData === undefined ? {} : { conferenceData }) };
-  const q = "?conferenceDataVersion=1&sendUpdates=none";
+  const q = `?conferenceDataVersion=1&sendUpdates=${invited ? "all" : "none"}`;
   // Changing comes first: it also brings back an event that was deleted, because the ID stays taken.
   let made = await call("PATCH", `/${id}${q}`, body).catch(missing("missing"));
   if (!made) made = await call("POST", q, { ...body, id, ...(conferenceData ? {} : { conferenceData: undefined }) }).catch(missing("exists"));
@@ -173,7 +222,7 @@ export async function putEvent(id: string, event: object, meet: boolean, hasLink
   }
   return meet && /^https:\/\/meet\.google\.com\//.test(made?.hangoutLink ?? "") ? made!.hangoutLink : undefined;
 }
-export const removeEvent = (id: string) => call("DELETE", `/${id}?sendUpdates=none`).catch(missing("missing"));
+export const removeEvent = (id: string, invited = false) => call("DELETE", `/${id}?sendUpdates=${invited ? "all" : "none"}`).catch(missing("missing"));
 /** An event for tomorrow, to see that the connection works. */
 export async function testEvent(now = Date.now()) {
   const day = addDays(dayKey(new Date(now).toISOString()), 1);

@@ -29,7 +29,8 @@ export function CallNotes({ r, c }: { r: Row; c?: Call }) {
       {c?.differs ? line("warn", "p-bad", c.differs) : null}
       {mails.map((m) => m ? <div key={m.key}>{line("warn", "p-bad", <>The email to {m.to === "visitor" ? r.lead.name : "you"} didn’t go out. {m.why}<Again what="mail" /></>)}</div> : null)}
       {told?.state === "sent" ? line("mail", "p-good", `${told.kind === "booked" ? "Details" : told.kind === "moved" ? "New time" : "Cancellation"} emailed to ${r.lead.name}`) : null}
-      {up && !c.calendly ? line("eye", "", conn.calendly.on ? "Added by hand, so it isn’t in Calendly." : "Only in this panel. Calendly isn’t connected, so it was not updated.") : null}
+      {up && c.invite && c.google?.start === c.start && told?.state !== "sent" ? line("mail", "p-good", `Google emailed ${r.lead.name} the invitation`) : null}
+      {up && !c.calendly && (conn.calendly.on || conn.google.state !== "on") ? line("eye", "", conn.calendly.on ? "Added by hand, so it isn’t in Calendly." : "Only in this panel. Calendly isn’t connected, so it was not updated.") : null}
       {up ? inGoogle ? line("ok", "p-good", "In your Google Calendar")
         : line("clock", "", <>Not in Google Calendar yet{c.calendly ? ". Calendly adds this one." : c.google?.why && conn.google.state === "on" ? `. ${c.google.why}` : ""}{c.calendly ? null : conn.google.state === "on" ? <Again what="google" /> : <button type="button" className="p-lnk" onClick={() => open({ k: "connect", what: "google" })}>Connect</button>}</>) : null}
     </div>

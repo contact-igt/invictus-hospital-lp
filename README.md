@@ -6,7 +6,7 @@ A landing page and an automatic website checker for hospitals, real estate, e-co
 | --- | --- |
 | `/` | The landing page and the free check |
 | `/packages` | Packages side by side. Not linked from the landing page |
-| `/book` | Books the report call in Calendly |
+| `/book` | Books the report call in Google Calendar or Calendly |
 | `/hospital-ads` | The landing page for a free audit of a hospital's Google and Meta ads |
 | `/hospital-ads/book` | Pick a time for that audit, change it, and see the details |
 | `/privacy` | The privacy page. A draft until its wording is approved |
@@ -27,7 +27,7 @@ A visitor enters a website address. The checker reads up to 40 public pages and 
 4. Set at least one place for leads to go:
    - `LEAD_WEBHOOK_URL`: receives the lead, the report and a ready-to-send message as JSON. A booking or a WhatsApp tap sends the same `leadId` again with `event: "updated"`, so update that row in place of adding one.
    - `RESEND_API_KEY` and `LEAD_EMAIL_TO`: emails you each new lead, and each call that is booked, moved or cancelled. Without your own domain in Resend, emails reach only the address your Resend account uses. Use **Send a test email** in the panel’s Settings to check it.
-5. Set the Calendly settings and `TEAM_PASSWORD`.
+5. Set `TEAM_PASSWORD`, then choose how visitors book: connect Google Calendar (see below), or set the Calendly settings. Calendly is used when both are there.
 6. Confirm that `NEXT_PUBLIC_WHATSAPP` is a number that is on WhatsApp.
 7. Run a check on your own website, book a call, and confirm both arrive before starting ads.
 
@@ -63,17 +63,24 @@ Everyone signs in with the same password, then picks their name. History shows t
 
 1. It is held for 6 seconds, while "Undo" shows. Nothing is sent before that.
 2. For a call booked in Calendly, the new time is booked first and the old one cancelled after. If the old one can't be cancelled, the call shows a warning and "Try again".
-3. You get one email. Clients get no email from this website. The panel opens WhatsApp with the message, and a person sends it.
+3. You get one email. Website check clients get no email from this website, only Google's invitation when they booked in Google Calendar. The panel opens WhatsApp with the message, and a person sends it.
 4. Calls added by hand are not put in Calendly. They go to Google Calendar, if it is connected. Calendly adds its own calls to the calendar.
 
 ### Google Calendar
 
 1. In [Google Cloud](https://console.cloud.google.com), signed in with the account whose calendar it is, create a project and enable the Google Calendar API.
-2. Under Google Auth Platform, set the audience to Internal.
+2. Under Google Auth Platform, set the audience to Internal. A personal Gmail address can't choose that: choose External and press **Publish app**. Left in testing, Google ends the connection after 7 days.
 3. Create a client of the type Web application. Add `<SITE_URL>/api/google/callback` as an authorized redirect URI. Add one for each place it runs, such as `http://localhost:3000/api/google/callback`.
 4. Put the two keys in `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET`, restart, then press Connect in Settings.
 
-The connection is saved encrypted. Changing `GOOGLE_CLIENT_SECRET` ends it, so connect again after that.
+Without the Calendly settings, visitors then book straight in this calendar:
+
+- They see the call hours from Settings, from 2 hours to 60 days ahead, without days off, your calls, and times your main calendar shows as busy. Only the times of your events are read, not what they are about.
+- The call is in your calendar, with a Google Meet link, before the page says "You're booked". Google emails the visitor the invitation, and again when you move or cancel the call in the panel.
+- The visitor can read the invitation, so it never holds your notes. Those stay in the panel.
+- Change calls in the panel. The panel doesn't see changes made in Google Calendar.
+
+Sites that share one database share this connection, so give them the same Google settings. The connection is saved encrypted. Changing `GOOGLE_CLIENT_SECRET` ends it, so connect again after that.
 
 ### Calendly changes at once
 

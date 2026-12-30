@@ -4,9 +4,10 @@ import { cookies } from "next/headers";
 import { Book } from "@/components/Book";
 import { Icon, PATHS } from "@/components/Icons";
 import { Sky } from "@/components/Sky";
-import { calendlyReady, widgetLink } from "@/lib/calendly";
+import { widgetLink } from "@/lib/calendly";
 import { syncLead } from "@/lib/changes";
 import type { LeadRecord } from "@/lib/lead";
+import { bookingBy } from "@/lib/slots";
 import { visitLead, visitToken } from "@/lib/visit";
 import "./book.css";
 
@@ -49,7 +50,7 @@ export default async function Page() {
             who={record ? { name: record.lead.name, hospital: record.lead.hospital, phone: record.lead.phone, email: record.lead.email } : null}
             checked={!!(record?.report || record?.problem)}
             done={record?.status === "booked" ? { booking: b ? { start: b.start, end: b.end, reschedule: b.reschedule, meet: b.meet } : null } : null}
-            ready={calendlyReady()} widget={widgetLink()} onWhatsapp={process.env.WHATSAPP_SENDING === "on"}
+            ready={!!(await bookingBy("website"))} widget={widgetLink()} onWhatsapp={process.env.WHATSAPP_SENDING === "on"}
           />
         </section>
       </main>

@@ -1,30 +1,30 @@
 import { NextResponse } from "next/server";
-import { book, calendlyReady, CalendlyError, freeTimes, zoneOr } from "@/lib/calendly";
+import { CalendlyError, zoneOr } from "@/lib/calendly";
 import { text } from "@/lib/details";
-import { visitorBookedElsewhere, visitorBooks, visitorCant } from "@/lib/changes";
+import { visitorBookedElsewhere } from "@/lib/changes";
 import type { Booking } from "@/lib/lead";
 import { ipOf, limiter } from "@/lib/limit";
+import { bookingBy, visitorPicks, visitorTimes } from "@/lib/slots";
 import { addMonths, dayKey, isMonth } from "@/lib/times";
 import { visitLead, visitToken } from "@/lib/visit";
 
 export const runtime = "nodejs";
-export const maxDuration = 60;
-const lookingTooMuch = limiter(60, 5);
+export const maxDuration = 120;
+const lookingTooMuch = limiter(60, 5), bookingTooMuch = limiter(20, 60);
 
 export type Booked = Pick<Booking, "start" | "end" | "reschedule" | "meet">;
 const forVisitor = ({ start, end, reschedule, meet }: Booking): Booked => ({ start, end, reschedule: /^https:\/\/calendly\.com\//.test(reschedule) ? reschedule : "", meet });
 const say = (body: object, status = 200) => NextResponse.json(body, { status, headers: { "cache-control": "no-store" } });
 
-/** Free times for one month, for a website report call or, with `type=ads`, an ads audit. Empty means Calendly has none, an error means we don't know. */
+/** Free times for one month, for a website report call or, with `type=ads`, an ads audit. Empty means there are none, an error means we don't know. */
 export async function GET(req: Request) {
   const q = new URL(req.url).searchParams, month = q.get("month"), type = q.get("type") === "ads" ? "ads" : "website";
   const now = dayKey(new Date().toISOString()).slice(0, 7);
   if (!isMonth(month) || month < now || month > addMonths(now, 6)) return say({ error: "Unknown month" }, 400);
-  if (!calendlyReady(type)) return say({ error: "down" }, 503);
+  if (!(await bookingBy(type))) return say({ error: "down" }, 503);
   if (lookingTooMuch(ipOf(req.headers))) return say({ error: "down" }, 429);
   try {
-    const [times, cant] = await Promise.all([freeTimes(month, false, type), visitorCant()]);
-    return say({ times: times.filter((t) => !cant(t)) });
+    return say({ times: await visitorTimes(month, type) });
   } catch (e) {
     console.error("Free times", e instanceof Error ? e.message : e);
     return say({ error: "down" }, 502);
@@ -46,11 +46,9 @@ export async function POST(req: Request) {
   const start = text(body.start, 40);
   if (!/^\d{4}-\d\d-\d\dT\d\d:\d\d:00\.000Z$/.test(start) || !(Date.parse(start) > Date.now())) return say({ error: "Pick a time first." }, 400);
   const note = typeof body.note === "string" ? body.note.trim().slice(0, 500) : "";
+  if (bookingTooMuch(ipOf(req.headers))) return say({ error: "down" }, 429);
   try {
-    const booking = await visitorBooks(record.id, async (r) => {
-      if ((await visitorCant())(start)) throw new CalendlyError("taken", "The team has that time");
-      return book(r, start, note, zoneOr(body.zone));
-    }, note);
+    const { booking } = await visitorPicks(record.id, "website", start, note, zoneOr(body.zone));
     return booking ? say({ booked: forVisitor(booking) }) : say({ error: "down" }, 502);
   } catch (e) {
     console.error("Booking", e instanceof Error ? e.message : e);

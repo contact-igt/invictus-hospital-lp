@@ -103,7 +103,7 @@ export const emailUntimed = (r: LeadRecord) => {
   return send({ subject: title, ...layout(title, [["Business", r.lead.hospital], ["Person", r.lead.name], ["Phone", nicePhone(r.lead.phone), `tel:${r.lead.phone}`]], { text: "Open this lead", href: `${siteUrl()}/team/lead/${r.id}` }) }, `untimed-${r.id}`);
 };
 export const emailBroken = () =>
-  send({ subject: "Google Calendar is disconnected", ...layout("Google Calendar is disconnected", [["What this means", "New calls added in the panel won’t appear in your Google Calendar until you connect it again. No calls are lost."]], { text: "Connect again", href: `${siteUrl()}/team/settings` }) });
+  send({ subject: "Google Calendar is disconnected", ...layout("Google Calendar is disconnected", [["What this means", "New calls won’t appear in your Google Calendar until you connect it again. If you don’t use Calendly, visitors can’t pick a time until then either. No calls are lost."]], { text: "Connect again", href: `${siteUrl()}/team/settings` }) });
 /** The morning list. `day` keeps it to one email a day. */
 export function emailMorning(day: string, calls: { row: { id: string; lead: LeadRecord["lead"]; type?: LeadType }; call: Call }[], follow: Need[]): Promise<EmailResult> {
   const n = calls.length, f = follow.length;

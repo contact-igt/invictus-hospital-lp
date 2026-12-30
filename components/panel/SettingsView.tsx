@@ -38,8 +38,8 @@ export function SettingsView({ google }: { google?: string }) {
           <section className="p-cd">
             <h2 style={{ marginBottom: 14 }}>Connections</h2>
             {row("mail", "New-lead and call emails", conn.mail.on, conn.mail.on ? `Sent to ${conn.mail.to}` : "You won’t hear about new leads or calls", "mail")}
-            {row("cal", "Calendly", conn.calendly.on, conn.calendly.on ? (conn.calendly.live ? "Moves and cancellations show here at once" : "Moves and cancellations show here within a few minutes of opening the panel") : "Changes here won’t reach Calendly", "calendly")}
-            {row("cal", "Google Calendar", g === "on", g === "on" ? `${conn.google.email}. Change calls here, not in Google Calendar.` : g === "broken" ? "Connect it again to add new calls" : "Calls you add won’t reach your calendar", "google", g === "broken" ? "Disconnected" : undefined)}
+            {conn.calendly.on || g !== "on" ? row("cal", "Calendly", conn.calendly.on, conn.calendly.on ? (conn.calendly.live ? "Moves and cancellations show here at once" : "Moves and cancellations show here within a few minutes of opening the panel") : "Only needed if you don’t use Google Calendar for bookings", "calendly") : null}
+            {row("cal", "Google Calendar", g === "on", g === "on" ? `${conn.google.email}. ${conn.calendly.on ? "" : "Visitors book here, in your call hours, when you aren’t busy. "}Change calls here, not in Google Calendar.` : g === "broken" ? (conn.calendly.on ? "Connect it again to add new calls" : "Connect it again. Until then visitors can’t pick a time") : conn.calendly.on ? "Calls you add won’t reach your calendar" : "Visitors can’t pick a time yet", "google", g === "broken" ? "Disconnected" : undefined)}
             {row("ok", "Saved leads", conn.store !== "none", conn.store === "none" ? "Leads can’t be kept yet" : "Every lead is kept. Nothing is deleted", "store")}
             <div className="p-row">
               {conn.mail.on ? <Btn disabled={!!busy} onClick={() => run("mail", { do: "test-email" }, "Sent. Check your inbox and spam folder.")}>{busy === "mail" ? "Sending…" : "Send a test email"}</Btn> : null}
@@ -107,7 +107,7 @@ function Hours() {
           }} onKeyDown={(e) => e.key === "Enter" && e.currentTarget.blur()} /> : <button type="button" onClick={() => setAdding(true)}><Ic i="plus" s={17} />Add a day</button>}
         </div>
       </div>
-      {conn.calendly.on ? <p className="p-mu p-sm" style={{ marginTop: 18 }}>Calendly keeps its own hours and call length. Set the same ones there.</p> : null}
+      {conn.calendly.on ? <p className="p-mu p-sm" style={{ marginTop: 18 }}>Calendly keeps its own hours and call length. Set the same ones there.</p> : <p className="p-mu p-sm" style={{ marginTop: 18 }}>Visitors can book inside these hours, from 2 hours ahead up to 60 days ahead. Times when you are busy in Google Calendar are left out.</p>}
       {wrong ? <p className="p-err" role="alert">{wrong} must end later than it starts.</p> : null}
       <div className="p-fd"><Btn look="k" disabled={!changed || busy || !!wrong} onClick={save}>{busy ? "Saving…" : changed ? "Save call hours" : "Call hours are saved"}</Btn></div>
     </section>

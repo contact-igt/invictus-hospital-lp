@@ -11,6 +11,8 @@ export type FakeGoogle = {
   /** Events that are really on the calendar. */
   live: () => Record<string, any>[];
   asked: string[]; revoked: string[];
+  /** Changes that Google would email to the guests. */
+  told: string[];
   close: () => void;
 };
 export const EVENTS_SCOPE = "https://www.googleapis.com/auth/calendar.events";
@@ -33,6 +35,13 @@ export async function startGoogle(port = 0): Promise<FakeGoogle> {
     }
     if (fake.mode === "down") return send({ error: "down" }, 503);
     if (fake.mode === "ended") return send({ error: "x" }, 401);
+    if (req.method === "GET" && url.pathname.endsWith("/events")) {
+      const from = Date.parse(url.searchParams.get("timeMin")!), to = Date.parse(url.searchParams.get("timeMax")!);
+      const at = (t: { dateTime?: string; date?: string }) => Date.parse(t.dateTime ?? `${t.date}T00:00:00+05:30`);
+      const all = fake.live().filter((e) => at(e.start) < to && at(e.end) > from), skip = Number(url.searchParams.get("pageToken") ?? 0);
+      return send({ items: all.slice(skip, skip + 2), ...(all.length > skip + 2 ? { nextPageToken: String(skip + 2) } : {}) });
+    }
+    const tell = () => void (url.searchParams.get("sendUpdates") === "all" && fake.told.push(req.method!));
     const id = url.pathname.match(/\/events\/(\w+)$/)?.[1];
     const linked = (e: Record<string, any>) => {
       if (e.conferenceData?.createRequest) e.hangoutLink = "https://meet.google.com/abc-defg-hij";
@@ -43,20 +52,22 @@ export async function startGoogle(port = 0): Promise<FakeGoogle> {
       const b = JSON.parse(body), key = b.id ?? `auto${fake.events.size}`;
       if (fake.events.has(key)) return send({ error: "duplicate" }, 409);
       fake.events.set(key, linked({ ...b, id: key }));
+      tell();
       return send(fake.events.get(key)!);
     }
     const e = id ? fake.events.get(id) : undefined;
     if (!e) return send({ error: "notFound" }, 404);
-    if (req.method === "PATCH") return send(linked(Object.assign(e, JSON.parse(body))));
+    if (req.method === "PATCH") return tell(), send(linked(Object.assign(e, JSON.parse(body))));
     if (req.method === "DELETE") {
       if (e.status === "cancelled") return send({ error: "deleted" }, 410);
       e.status = "cancelled";
+      tell();
       return void res.writeHead(204).end();
     }
     send(e);
   });
   const fake: FakeGoogle = {
-    url: "", mode: "ok", email: "owner@example.com", scope: EVENTS_SCOPE, events: new Map(), asked: [], revoked: [],
+    url: "", mode: "ok", email: "owner@example.com", scope: EVENTS_SCOPE, events: new Map(), asked: [], revoked: [], told: [],
     live: () => [...fake.events.values()].filter((e) => e.status !== "cancelled"), close: () => void server.close(),
   };
   await new Promise<void>((ok) => server.listen(port, "127.0.0.1", ok));

@@ -35,5 +35,6 @@ export function callFor(r: LeadRecord): AdsCall | null {
   if (!c || isOver(c)) return null;
   // Only the newest email about this call counts. An older one may hold an old time.
   const mail = c.mail?.filter((m) => m.to === "visitor").at(-1);
-  return { start: c.start, end: c.end, meet: c.how === "meet", join: /^https:\/\//.test(c.join ?? "") ? c.join : undefined, who: c.who || undefined, emailed: mail?.state === "sent" && mail.start === c.start, canMove: Date.parse(c.start) > Date.now() };
+  return { start: c.start, end: c.end, meet: c.how === "meet", join: /^https:\/\//.test(c.join ?? "") ? c.join : undefined, who: c.who || undefined, emailed: (mail?.state === "sent" && mail.start === c.start) || (!!c.invite && c.google?.start === c.start), // our own email, or Google's invitation
+    canMove: Date.parse(c.start) > Date.now() };
 }

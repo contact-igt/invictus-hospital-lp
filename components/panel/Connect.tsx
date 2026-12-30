@@ -22,11 +22,11 @@ export function Connect({ what }: { what: "mail" | "calendly" | "google" | "stor
       <>Give the token and the name of your event to {SITE}. The project’s README says where they go.</>,
       <>In Calendly, open Availability, then Calendar settings. Connect your Google Calendar and choose it under “Calendar to add events to”.</>,
     ]],
-    google: ["Connect Google Calendar", "Calls that aren’t in Calendly are then added to your calendar, and kept up to date.", canSignIn ? [
+    google: ["Connect Google Calendar", conn.calendly.on ? "Calls that aren’t in Calendly are then added to your calendar, and kept up to date." : "Visitors then pick from your call hours, minus the times you are busy. Each call goes into your calendar with a Google Meet link.", canSignIn ? [
       <>Press the button below. Google’s own sign-in page opens.</>, <>Choose {email}. Any other account is refused.</>, <>Allow it to see and change events. It asks for nothing else.</>,
     ] : [
       <>In Google Cloud, create a project with your {email} account and turn on the Google Calendar API.</>,
-      <>Under Google Auth Platform, set the audience to Internal.</>,
+      <>Under Google Auth Platform, set the audience to Internal. A personal Gmail address can’t choose that: choose External, then press “Publish app”.</>,
       <>Create a client of the type “Web application”. Google shows two keys.</>,
       <>Give both to {SITE}. The README has the exact web address Google asks for, and says where the keys go.</>,
       <>Come back here and press Connect again.</>,

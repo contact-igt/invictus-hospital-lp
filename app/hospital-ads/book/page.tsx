@@ -2,8 +2,8 @@ import type { Metadata } from "next";
 import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
 import { AuditBooking } from "@/components/ads/AuditBooking";
-import { calendlyReady } from "@/lib/calendly";
 import { syncLead } from "@/lib/changes";
+import { bookingBy } from "@/lib/slots";
 import { adsLead, callFor } from "@/lib/visit";
 import "../../book/book.css";
 import "./book-audit.css";
@@ -18,5 +18,5 @@ export default async function Page({ searchParams }: { searchParams: Promise<Rec
   }
   // The call may have been moved or cancelled in Calendly since we last looked.
   const now = r.booking ? ((await syncLead(r.id).catch(() => null)) ?? r) : r;
-  return <AuditBooking booked={callFor(now)} ready={calendlyReady("ads")} />;
+  return <AuditBooking booked={callFor(now)} ready={!!(await bookingBy("ads"))} />;
 }
