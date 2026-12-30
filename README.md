@@ -42,6 +42,7 @@ Its words, numbers, case studies and questions are in `lib/hospital-ads.ts`. The
 - `CALENDLY_ADS_EVENT_TYPE` is optional. Without it, the call uses `CALENDLY_EVENT_TYPE`.
 - Visitors get an email only when `RESEND_API_KEY` and `LEAD_EMAIL_FROM` are both set. The sender must be on a domain you verified in Resend.
 - The Meta Pixel gets `Lead` and `Schedule` with `content_name: "Hospital ads audit"`, and no personal details. It does nothing without `NEXT_PUBLIC_META_PIXEL_ID`.
+- Microsoft Clarity: the ads audit pages use project `1014vbn0ot5`, the website audit keeps `100zz9uhpak` (`components/Tracking.tsx`). The form and booking box are masked, and nothing loads on `/team`.
 
 ## If Calendly stops working
 
