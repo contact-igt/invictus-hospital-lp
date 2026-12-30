@@ -9,7 +9,7 @@ export const AD_FIELDS = ["utm_source", "utm_campaign", "utm_content", "fbclid"]
 export const MORE_AD_FIELDS = ["utm_medium", "utm_term", "utm_id", "gclid"] as const;
 export const ALL_AD_FIELDS = [...AD_FIELDS, ...MORE_AD_FIELDS] as const;
 
-const EMAIL = /^[^\s@,;<>"]+@[^\s@,;<>"]+\.[^\s@.,;<>"]{2,}$/;
+export const EMAIL = /^[^\s@,;<>"]+@[^\s@,;<>"]+\.[^\s@.,;<>"]{2,}$/;
 export const text = (v: unknown, max: number) => (typeof v === "string" ? v.replace(/[\r\n\t]+/g, " ").trim().slice(0, max) : "");
 export const phoneDigits = (v: string) => v.replace(/\D/g, "").replace(/^(?:91|0)(?=\d{10}$)/, "");
 

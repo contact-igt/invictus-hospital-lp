@@ -177,9 +177,15 @@ export async function busyTimes(from: string, to: string, fresh = false): Promis
 
 /** Always the same for the same call, so trying again can never add a second event. Google allows 0-9 and a-v. */
 export const eventId = (callId: string) => `c${createHash("sha256").update(callId).digest("hex").slice(0, 40)}`;
-const withSum = (event: object, c: Call) => ({ event, sum: createHash("sha256").update(JSON.stringify([event, c.how])).digest("hex").slice(0, 16) });
+/** `tell` is true when somebody is invited, so Google emails them. */
+const withSum = (event: { attendees?: object[] }, c: Call) => ({ event, tell: !!event.attendees?.length, sum: createHash("sha256").update(JSON.stringify([event, c.how])).digest("hex").slice(0, 16) });
+/** The teammate who takes the call, when they have an address of their own. The calendar's owner already has the event. */
+function mateFor(r: LeadRecord, c: Call, s: Settings) {
+  const m = s.team.find((m) => m.name === c.who), email = m?.email?.toLowerCase();
+  return email && email !== calendarEmail() && !(c.invite && email === r.lead.email.toLowerCase()) ? [{ email, displayName: m!.name }] : [];
+}
 /** The visitor reads this one, so it never holds the team's notes, findings or links. */
-function invitationFor(r: LeadRecord, c: Call) {
+function invitationFor(r: LeadRecord, c: Call, s: Settings) {
   const ads = typeOf(r) === "ads";
   return {
     summary: `${ads ? CALENDAR_WORDS().title : "Website report call with Invictus Global Tech"}: ${r.lead.hospital}`,
@@ -189,17 +195,19 @@ function invitationFor(r: LeadRecord, c: Call) {
       ads ? `${CALENDAR_WORDS().details}\nPlease don’t send patient names, medical records or passwords.` : "We look at your website together.",
       `Need another time? Message us on WhatsApp: ${whatsappLink(ads ? ASK_BOOKING : "Hello Invictus, I’d like to change the time of my call.")}\nOr call ${PHONE.text}.`,
     ].join("\n\n"),
-    attendees: [{ email: r.lead.email, displayName: r.lead.name }], guestsCanInviteOthers: false,
+    attendees: [{ email: r.lead.email, displayName: r.lead.name }, ...mateFor(r, c, s)], guestsCanInviteOthers: false,
     reminders: { useDefault: false, overrides: [{ method: "popup", minutes: 1440 }, { method: "popup", minutes: 15 }] },
   };
 }
 export function eventFor(r: LeadRecord, c: Call, s: Settings) {
-  if (c.invite && r.lead.email) return withSum(invitationFor(r, c), c);
+  if (c.invite && r.lead.email) return withSum(invitationFor(r, c, s), c);
   const helper = c.who !== s.team[0]?.name ? `, with ${c.who}` : "";
   const event = {
     summary: `${typeOf(r) === "ads" ? "Ads audit call" : "Website call"}: ${r.lead.hospital} (${r.lead.name})${helper}`,
     start: { dateTime: c.start, timeZone: "Asia/Kolkata" }, end: { dateTime: c.end, timeZone: "Asia/Kolkata" },
     description: [`${HOW_NAMES[c.how]}`, ...messageLines(r), c.note && `Notes: ${c.note}`, r.notes && `About them: ${r.notes}`, `Open in the panel: ${siteUrl()}/team/lead/${r.id}`].filter(Boolean).join("\n"),
+    // An empty list takes out the teammate who had the call before.
+    ...(s.team.some((m) => m.email) ? { attendees: mateFor(r, c, s) } : {}),
     reminders: { useDefault: false, overrides: [{ method: "popup", minutes: 1440 }, { method: "popup", minutes: 15 }] },
   };
   return withSum(event, c);
@@ -207,7 +215,7 @@ export function eventFor(r: LeadRecord, c: Call, s: Settings) {
 /** Calls the panel looks after itself. Calendly adds its own. */
 export const wantsEvent = (c: Call, now = Date.now()) => c.state === "up" && !c.calendly && !isOver(c, now);
 
-/** Adds or updates the one event of this call. With `invited`, Google emails the visitor about it. Gives back the Meet link when there is one. */
+/** Adds or updates the one event of this call. With `invited`, Google emails the guests about it. Gives back the Meet link when there is one. */
 export async function putEvent(id: string, event: object, meet: boolean, hasLink: boolean, wait: () => Promise<void>, invited = false): Promise<string | undefined> {
   const conferenceData = meet ? (hasLink ? undefined : { createRequest: { requestId: `${id}-${Date.now()}`, conferenceSolutionKey: { type: "hangoutsMeet" } } }) : null;
   const body = { ...event, status: "confirmed", ...(conferenceData === undefined ? {} : { conferenceData }) };

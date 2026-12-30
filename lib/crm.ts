@@ -84,7 +84,7 @@ export type Crm = {
 };
 export type Row = Crm & { price?: string; email?: { ok: boolean; why?: string }; checked: boolean; fix: number; review: number; problems: string[]; found?: string[] };
 
-export type Member = { name: string; admin?: boolean };
+export type Member = { name: string; admin?: boolean; /** Google invites them here to the calls they take. */ email?: string };
 export type Settings = {
   team: Member[];
   /** Sunday first. Null is closed. */

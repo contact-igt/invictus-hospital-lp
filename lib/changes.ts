@@ -229,12 +229,12 @@ export async function toGoogle(id: string) {
       let edit: Partial<Call> | null = null;
       try {
         if (wantsEvent(c)) {
-          const { event, sum } = eventFor(r!, c, s);
+          const { event, sum, tell } = eventFor(r!, c, s);
           if (c.google?.ok && c.google.sum === sum) continue;
-          const join = await putEvent(gid, event, c.how === "meet", !!c.join, () => pause(pace.link), !!c.invite);
+          const join = await putEvent(gid, event, c.how === "meet", !!c.join, () => pause(pace.link), tell);
           edit = { google: { id: gid, sum, start: c.start, ok: true }, join: c.how === "meet" ? join ?? c.join : undefined };
         } else if (c.google && (c.state === "cancelled" || c.calendly)) {
-          await removeEvent(gid, !!c.invite && c.state === "cancelled"); // also when we don't know if the first try reached Google
+          await removeEvent(gid, c.state === "cancelled"); // also when we don't know if the first try reached Google
           edit = { google: undefined };
         }
       } catch (e) {

@@ -79,6 +79,7 @@ Without the Calendly settings, visitors then book straight in this calendar:
 - They see the call hours from Settings, from 2 hours to 60 days ahead, without days off, your calls, and times your main calendar shows as busy. Only the times of your events are read, not what they are about.
 - The call is in your calendar, with a Google Meet link, before the page says "You're booked". Google emails the visitor the invitation, and again when you move or cancel the call in the panel.
 - The visitor can read the invitation, so it never holds your notes. Those stay in the panel.
+- To invite the teammate who takes the call too, add their address under Team in Settings. The visitor can see it.
 - Change calls in the panel. The panel doesn't see changes made in Google Calendar.
 
 Sites that share one database share this connection, so give them the same Google settings. The connection is saved encrypted. Changing `GOOGLE_CLIENT_SECRET` ends it, so connect again after that.

@@ -59,7 +59,8 @@ export function SettingsView({ google }: { google?: string }) {
             {settings.team.map((m, i) => (
               <div className="p-up" key={m.name} style={{ gridTemplateColumns: "44px minmax(0,1fr) auto" }}>
                 <span className="p-ib" style={{ width: 44, height: 44, background: "#DDF3EA", boxShadow: "none", fontWeight: 700 }} aria-hidden="true">{m.name[0].toUpperCase()}{m.name.match(/\d$/)?.[0]}</span>
-                <b style={{ overflowWrap: "anywhere" }}>{m.name}{m.name === me ? <span className="p-mu p-sm" style={{ fontWeight: 500 }}> (you)</span> : null}</b>
+                <b style={{ overflowWrap: "anywhere" }}>{m.name}{m.name === me ? <span className="p-mu p-sm" style={{ fontWeight: 500 }}> (you)</span> : null}
+                  <span className="p-mu p-sm" style={{ display: "block", fontWeight: 500 }}>{m.email ?? "Not invited to calls by email"} <button type="button" className="p-lnk" aria-label={`${m.email ? "Change" : "Add"} email for ${m.name}`} onClick={() => open({ k: "mate-email", name: m.name })}>{m.email ? "Change" : "Add email"}</button></span></b>
                 {i ? <button type="button" className="p-lnk" disabled={!!busy} aria-label={`Remove ${m.name}`} onClick={() => run(m.name, { do: "team-remove", name: m.name }, `${m.name} was removed`)}>{busy === m.name ? "Removing…" : "Remove"}</button> : <span className="p-mu p-sm">Admin</span>}
               </div>
             ))}

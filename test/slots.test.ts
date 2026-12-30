@@ -183,6 +183,31 @@ test("a call the team adds by hand takes its time, and its guest isn't emailed b
   assert.ok(!(await onDay(0)).includes(at(0, "11:30")));
 });
 
+test("a teammate with an address is invited to the calls they take, and told of every change", async () => {
+  assert.equal(await panel({ do: "team-email", name: "Sushil", email: "not an address" }), 400);
+  assert.equal(await panel({ do: "team-email", name: "Sushil", email: "Owner@example.com" }), 400);
+  assert.equal(await panel({ do: "team-email", name: "Nobody", email: "a@example.com" }), 400);
+  assert.equal(await panel({ do: "team-email", name: "Sushil", email: " Mate@Example.com " }), 200);
+  const guests = () => google.live().map((e) => (e.attendees ?? []).map((a: { email: string }) => a.email));
+  const cookie = await form();
+  await booking(cookie, { start: at(0, "11:30") });
+  assert.deepEqual([guests(), google.told], [[["meena@example.com", "mate@example.com"]], ["POST"]]);
+  await booking(cookie, { start: at(1, "11:30"), move: true });
+  assert.deepEqual([guests(), google.told], [[["meena@example.com", "mate@example.com"]], ["POST", "PATCH"]]);
+  let r = await only(), c = liveCall(r)!;
+  assert.equal(await panel({ do: "change", id: r.id, change: { do: "cancel", call: c.id, rev: c.rev, reason: "They asked", tell: false } }), 200);
+  // Added by hand: only the teammate is invited. Given to somebody without an address, nobody is.
+  google.told.length = 0;
+  await panel({ do: "team-add", name: "Asha" });
+  assert.equal(await panel({ do: "change", id: r.id, change: { do: "book", start: at(0, "12:30"), how: "meet", who: "Sushil", note: "", tell: false } }), 200);
+  assert.deepEqual([guests(), google.told], [[["mate@example.com"]], ["POST"]]);
+  r = await only();
+  c = liveCall(r)!;
+  assert.equal(await panel({ do: "change", id: r.id, change: { do: "edit", call: c.id, rev: c.rev, start: c.start, how: c.how, who: "Asha", note: "", tell: false } }), 200);
+  assert.deepEqual(guests(), [[]]);
+  assert.equal(await panel({ do: "team-email", name: "Sushil", email: "" }), 200);
+});
+
 test("a website check books the same way, with its own words", async () => {
   const lead = await leadRoute(new Request("http://localhost/api/lead", { method: "POST", headers: { "x-forwarded-for": `10.8.0.${++ip}` }, body: JSON.stringify({ name: "Asha", hospital: "Shop", email: "asha@example.com", phone: "98765 43299", website: "shop.example", industry: "health", consent: true }) }));
   const cookie = lead.headers.get("set-cookie")!.split(";")[0];

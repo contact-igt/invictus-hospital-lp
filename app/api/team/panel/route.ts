@@ -4,9 +4,9 @@ import { calendlyReady, freeTimes, inPlainWords, subscribe } from "@/lib/calendl
 import { hold, housekeeping, Refused, retryLeftover, retryMail, settle, shownRows, toGoogle, undo } from "@/lib/changes";
 import { OUTCOMES, withAnswer } from "@/lib/ads-audit";
 import { comingUp, typeOf, type Change, type Settings } from "@/lib/crm";
-import { looksLikeWebsite, phoneDigits, readAds, text } from "@/lib/details";
+import { EMAIL, looksLikeWebsite, phoneDigits, readAds, text } from "@/lib/details";
 import { emailTest } from "@/lib/email";
-import { disconnect, testEvent } from "@/lib/google";
+import { calendarEmail, disconnect, testEvent } from "@/lib/google";
 import { toIndustry } from "@/lib/industries";
 import { later } from "@/lib/later";
 import { change, createLead, entry, leadRows, siteUrl } from "@/lib/lead";
@@ -171,6 +171,13 @@ export async function POST(req: Request) {
         if (!name) return no("Type a name.");
         if (settings.team.some((m) => m.name.toLowerCase() === name.toLowerCase())) return no("That name is already in the team.");
         return settings.team.length >= 20 ? no("The team is full.") : save((s) => ({ ...s, team: [...s.team, { name }] }));
+      }
+      case "team-email": {
+        const email = text(body.email, 200).toLowerCase();
+        if (!settings.team.some((m) => m.name === body.name)) return no("That teammate isn’t in the team any more.");
+        if (email && !EMAIL.test(email)) return no("Enter an email address, such as name@example.com.");
+        if (email && email === calendarEmail()) return no("That is the connected calendar’s own address. Every call is already there.");
+        return save((s) => ({ ...s, team: s.team.map((m) => (m.name === body.name ? { ...m, email: email || undefined } : m)) }));
       }
       case "team-remove": {
         if (settings.team[0].name === body.name) return no("The admin can’t be removed.");

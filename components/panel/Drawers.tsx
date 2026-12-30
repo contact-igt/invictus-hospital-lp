@@ -14,7 +14,10 @@ export function Drawers() {
   const { drawer, shut } = usePanel();
   const box = useRef<HTMLDialogElement>(null);
   useEffect(() => {
-    if (drawer && !box.current?.open) box.current?.showModal();
+    if (drawer && !box.current?.open) {
+      box.current?.showModal();
+      box.current?.querySelector<HTMLElement>("[data-first]")?.focus(); // otherwise the browser picks the close button
+    }
     if (!drawer && box.current?.open) box.current.close();
   }, [drawer]);
   return (
@@ -30,6 +33,7 @@ const which = (d: Drawer) => {
     case "won": return <Won id={d.lead} />;
     case "add": return <AddLead />;
     case "mate": return <Mate />;
+    case "mate-email": return <MateEmail name={d.name} />;
     case "me": return <Me />;
     case "connect": return <Connect what={d.what} />;
   }
@@ -319,8 +323,30 @@ function Mate() {
   };
   return (
     <form onSubmit={go} style={{ display: "contents" }}>
-      <div className="p-bd"><Head>Add a teammate</Head><p>They sign in with the same password, then choose their name.</p><div className="p-fd"><label htmlFor="mn">Name</label><input className="p-in" id="mn" maxLength={40} value={name} onChange={(e) => (setName(e.target.value), setWrong(""))} autoFocus /></div><Wrong>{wrong}</Wrong></div>
+      <div className="p-bd"><Head>Add a teammate</Head><p>They sign in with the same password, then choose their name.</p><div className="p-fd"><label htmlFor="mn">Name</label><input className="p-in" id="mn" maxLength={40} value={name} onChange={(e) => (setName(e.target.value), setWrong(""))} data-first /></div><Wrong>{wrong}</Wrong></div>
       <div className="p-fo"><Btn type="submit" look="k" disabled={busy}>{busy ? "Saving…" : "Add"}</Btn><Btn onClick={shut}>Cancel</Btn></div>
+    </form>
+  );
+}
+function MateEmail({ name }: { name: string }) {
+  const { settings, conn, send, shut, say } = usePanel();
+  const had = settings.team.find((m) => m.name === name)?.email ?? "";
+  const [email, setEmail] = useState(had);
+  const [busy, setBusy] = useState(false);
+  const [wrong, setWrong] = useState("");
+  const go = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setBusy(true);
+    const got = await send({ do: "team-email", name, email });
+    setBusy(false);
+    if (!got.ok) return setWrong(got.error ?? "That wasn’t saved.");
+    say(email.trim() ? `Google will invite ${name} to new calls` : `${name} won’t be invited to new calls`);
+    shut();
+  };
+  return (
+    <form onSubmit={go} noValidate style={{ display: "contents" }}>
+      <div className="p-bd"><Head>Invite {name} to calls</Head><p>Google emails {name} an invitation for each new call they take, and again when it moves or is cancelled. The visitor can see this address too.{conn.calendly.on ? " Calls booked in Calendly are not included." : ""}</p><div className="p-fd"><label htmlFor="me">Email address</label><input className="p-in" id="me" type="email" autoComplete="off" maxLength={200} value={email} onChange={(e) => (setEmail(e.target.value), setWrong(""))} data-first /></div>{had ? <p className="p-mu p-sm">Leave it empty to stop the invitations.</p> : null}<Wrong>{wrong}</Wrong></div>
+      <div className="p-fo"><Btn type="submit" look="k" disabled={busy}>{busy ? "Saving…" : "Save"}</Btn><Btn onClick={shut}>Cancel</Btn></div>
     </form>
   );
 }
