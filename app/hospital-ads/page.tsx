@@ -238,7 +238,7 @@ export default function Page() {
               <ToForm className="btn ha-mint">Get my free audit</ToForm>
               <div className="ha-links">
                 <span>{ADDRESS}</span>
-                <span><a href={PHONE.href}>{PHONE.text}</a><a href={`mailto:${EMAIL}`}>{EMAIL}</a><Link href="/privacy" prefetch={false}>Privacy</Link></span>
+                <span><a href={PHONE.href}>{PHONE.text}</a><a href={`mailto:${EMAIL}`}>{EMAIL}</a><Link href="/privacy" prefetch={false}>Privacy</Link><Link href="/terms" prefetch={false}>Terms</Link></span>
               </div>
             </div>
           </div>

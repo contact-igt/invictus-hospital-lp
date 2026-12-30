@@ -10,6 +10,7 @@ A landing page and an automatic website checker for hospitals, real estate, e-co
 | `/hospital-ads` | The landing page for a free audit of a hospital's Google and Meta ads |
 | `/hospital-ads/book` | Pick a time for that audit, change it, and see the details |
 | `/privacy` | The privacy page. A draft until its wording is approved |
+| `/terms` | The terms for the free audit and call |
 | `/admin` | The admin panel, behind a login. Opens `/team`: today, leads, calls, results and settings |
 | `/team/report/…` | The slides for one call. Use the arrow keys |
 
