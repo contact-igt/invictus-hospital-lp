@@ -3,7 +3,7 @@
 // the call hours from the panel, minus everything Google shows as busy, minus the calls the panel knows about.
 import { book, calendlyReady, CalendlyError, freeTimes } from "./calendly";
 import { googleFailed, shownRows, visitorBooks, visitorCant, visitorMoves } from "./changes";
-import { blocked, liveCall, startsOn, takenBy, type Booking, type Call, type LeadType, type Row, type Settings } from "./crm";
+import { blocked, clash, isDayOff, liveCall, startsOn, takenBy, type Booking, type Call, type LeadType, type Row, type Settings } from "./crm";
 import { busyTimes, eventFor, eventId, forgetBusy, googleLink, googleReady, putEvent, removeEvent, type Busy } from "./google";
 import { pace, pause } from "./later";
 import type { LeadRecord } from "./lead";
@@ -46,6 +46,13 @@ export async function visitorTimes(month: string, type: LeadType): Promise<strin
     await googleFailed(e);
     throw e;
   }
+}
+
+/** Start times in one Chennai month that a real call already holds. The owner's own events are never in here, those times are just left out. */
+export async function visitorBooked(month: string, free: string[]): Promise<string[]> {
+  const [rows, s] = await Promise.all([shownRows(), panelSettings()]), taken = takenBy(rows), now = Date.now();
+  return monthDays(month).flatMap((d) => (d && !isDayOff(s, d) ? startsOn(s, d).map((t) => istTime(d, t)) : []))
+    .filter((t) => Date.parse(t) >= now + NOTICE && Date.parse(t) <= now + AHEAD && !free.includes(t) && !!clash(taken, t, s.len, s.team[0].name));
 }
 
 const down = (e: unknown) => (e instanceof CalendlyError ? e : new CalendlyError("down", e instanceof Error ? e.message : "Google Calendar didn’t answer."));

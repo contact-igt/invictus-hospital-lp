@@ -4,7 +4,7 @@ import { text } from "@/lib/details";
 import { visitorBookedElsewhere } from "@/lib/changes";
 import type { Booking } from "@/lib/lead";
 import { ipOf, limiter } from "@/lib/limit";
-import { bookingBy, visitorPicks, visitorTimes } from "@/lib/slots";
+import { bookingBy, visitorBooked, visitorPicks, visitorTimes } from "@/lib/slots";
 import { addMonths, dayKey, isMonth } from "@/lib/times";
 import { visitLead, visitToken } from "@/lib/visit";
 
@@ -16,7 +16,7 @@ export type Booked = Pick<Booking, "start" | "end" | "reschedule" | "meet">;
 const forVisitor = ({ start, end, reschedule, meet }: Booking): Booked => ({ start, end, reschedule: /^https:\/\/calendly\.com\//.test(reschedule) ? reschedule : "", meet });
 const say = (body: object, status = 200) => NextResponse.json(body, { status, headers: { "cache-control": "no-store" } });
 
-/** Free times for one month, for a website report call or, with `type=ads`, an ads audit. Empty means there are none, an error means we don't know. */
+/** Free times for one month, for a website report call or, with `type=ads`, an ads audit. Empty means there are none, an error means we don't know. An ads audit also gets the times other calls hold, to show as booked. */
 export async function GET(req: Request) {
   const q = new URL(req.url).searchParams, month = q.get("month"), type = q.get("type") === "ads" ? "ads" : "website";
   const now = dayKey(new Date().toISOString()).slice(0, 7);
@@ -24,7 +24,8 @@ export async function GET(req: Request) {
   if (!(await bookingBy(type))) return say({ error: "down" }, 503);
   if (lookingTooMuch(ipOf(req.headers))) return say({ error: "down" }, 429);
   try {
-    return say({ times: await visitorTimes(month, type) });
+    const times = await visitorTimes(month, type);
+    return say(type === "ads" ? { times, booked: await visitorBooked(month, times) } : { times });
   } catch (e) {
     console.error("Free times", e instanceof Error ? e.message : e);
     return say({ error: "down" }, 502);

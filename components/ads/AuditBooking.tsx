@@ -69,9 +69,12 @@ function Message({ title, body, children }: { title: string; body: string; child
   );
 }
 
+/** A start time on the page. `booked` means another call holds it, so it shows but can't be picked. */
+type Slot = { start: string; booked: boolean };
+const daysOf = (slots: Slot[] | null) => [...new Set(slots?.map((s) => dayKey(s.start)))];
 type PickProps = { old: AdsCall | null; onDown: () => void; onUnsure: () => void; onBack: () => void; onBooked: (b: AdsCall) => void };
 function Pick({ old, onDown, onUnsure, onBack, onBooked }: PickProps) {
-  const [times, setTimes] = useState<string[] | null>(null);
+  const [slots, setSlots] = useState<Slot[] | null>(null);
   const [next, setNext] = useState<string | null>(null); // the first month we haven't read yet
   const [page, setPage] = useState(0);
   const [day, setDay] = useState("");
@@ -82,16 +85,17 @@ function Pick({ old, onDown, onUnsure, onBack, onBooked }: PickProps) {
   const sending = useRef(false);
   const router = useRouter();
 
-  /** Reads months until there are enough free days to fill the screen, or none are left to read. */
-  const read = useCallback(async (have: string[], month: string | null, days: number) => {
+  /** Reads months until there are enough days to fill the screen and a free time, or none are left to read. */
+  const read = useCallback(async (have: Slot[], month: string | null, days: number) => {
     try {
-      while (month && new Set(have.map((t) => dayKey(t))).size < days) {
+      while (month && (daysOf(have).length < days || have.every((s) => s.booked))) {
         const res = await fetch(`/api/booking?type=ads&month=${month}`, { cache: "no-store" });
         if (!res.ok) throw new Error();
-        have = [...have, ...((await res.json()) as { times: string[] }).times];
+        const { times, booked = [] } = (await res.json()) as { times: string[]; booked?: string[] };
+        have = [...have, ...[...times.map((start) => ({ start, booked: false })), ...booked.map((start) => ({ start, booked: true }))].sort((a, b) => a.start.localeCompare(b.start))];
         month = month < addMonths(thisMonth(), MONTHS_AHEAD) ? addMonths(month, 1) : null;
       }
-      setTimes(have);
+      setSlots(have);
       setNext(month);
       return have;
     } catch {
@@ -101,24 +105,28 @@ function Pick({ old, onDown, onUnsure, onBack, onBooked }: PickProps) {
       setReading(false);
     }
   }, [onDown]);
-  const firstDay = (have: string[] | null, p: number) => setDay([...new Set(have?.map((t) => dayKey(t)))][p * SHOWN] ?? "");
+  /** Opens the first day on this screen that still has a free time. */
+  const firstDay = (have: Slot[] | null, p: number) => {
+    const seen = daysOf(have).slice(p * SHOWN, (p + 1) * SHOWN);
+    setDay(seen.find((d) => have?.some((s) => !s.booked && dayKey(s.start) === d)) ?? seen[0] ?? "");
+  };
   useEffect(() => {
     let live = true;
     read([], thisMonth(), SHOWN + 1).then((have) => live && firstDay(have, 0));
     return () => void (live = false);
   }, [read]);
 
-  const days = [...new Set(times?.map((t) => dayKey(t)))];
+  const days = daysOf(slots), free = new Set(slots?.filter((s) => !s.booked).map((s) => dayKey(s.start)));
   const seen = days.slice(page * SHOWN, (page + 1) * SHOWN);
   const months = [...new Set(seen.map((d) => monthName(d.slice(0, 7))))];
   const more = days.length > (page + 1) * SHOWN || !!next;
   async function turn(by: number) {
     const to = page + by;
     setReading(true);
-    const have = await read(times ?? [], by > 0 ? next : null, (to + 1) * SHOWN + 1);
+    const have = await read(slots ?? [], by > 0 ? next : null, (to + 1) * SHOWN + 1);
     if (by < 0) setNext(next);
     if (!have) return;
-    if (new Set(have.map((t) => dayKey(t))).size <= to * SHOWN) return; // nothing later is free
+    if (daysOf(have).length <= to * SHOWN) return; // nothing later to show
     setPage(to);
     setTime("");
     firstDay(have, to);
@@ -153,9 +161,9 @@ function Pick({ old, onDown, onUnsure, onBack, onBooked }: PickProps) {
       setPage(0);
       setReading(true);
       const have = await read([], thisMonth(), SHOWN + 1);
-      if (have && !have.some((t) => dayKey(t) === day)) firstDay(have, 0);
-      else if (have) setPage(Math.floor([...new Set(have.map((t) => dayKey(t)))].indexOf(day) / SHOWN));
-      setNotice("Someone just took that time. These are still free.");
+      if (have && !have.some((s) => !s.booked && dayKey(s.start) === day)) firstDay(have, 0);
+      else if (have) setPage(Math.floor(daysOf(have).indexOf(day) / SHOWN));
+      setNotice("Someone just took that time. Please pick another one.");
     } else if (said.error === "details") router.push("/hospital-ads#audit-form");
     else if (said.error === "unsure") onUnsure();
     else onDown();
@@ -168,25 +176,28 @@ function Pick({ old, onDown, onUnsure, onBack, onBooked }: PickProps) {
       {old ? <p className="ba-g" style={{ marginTop: 8 }}>Your call is on {longDate(old.start)}, {clock(old.start)}. It stays until you book another time.</p> : null}
       {notice ? <p className="notice" role="alert"><Icon d={PATHS.warn} />{notice}</p> : null}
       <div className="ba-month">
-        <p role="status">{!times ? "Reading our calendar" : seen.length ? months.join(" and ") : "No free times right now"}</p>
+        <p role="status">{!slots ? "Reading our calendar" : free.size ? months.join(" and ") : "No free times right now"}</p>
         {seen.length && (page > 0 || more) ? <span><button type="button" className="ba-link" disabled={!page || reading} onClick={() => turn(-1)}>Earlier</button><button type="button" className="ba-link" disabled={!more || reading} onClick={() => turn(1)}>Later days</button></span> : null}
       </div>
       <div className="ba-grid days" aria-busy={reading}>
         {seen.map((d) => {
           const [w, date] = dayName(`${d}T06:00:00Z`).split(", ");
-          return <button key={d} type="button" aria-pressed={d === day} aria-label={`${w} ${date}`} onClick={() => { setDay(d); setTime(""); setNotice(""); }}>{w}<b>{+d.slice(8)}</b></button>;
+          const full = !free.has(d);
+          return <button key={d} type="button" className={full ? "full" : undefined} aria-pressed={d === day} aria-label={`${w} ${date}${full ? ", fully booked" : ""}`} onClick={() => { setDay(d); setTime(""); setNotice(""); }}>{w}<b>{+d.slice(8)}</b>{full ? <small>Full</small> : null}</button>;
         })}
       </div>
       {seen.length && day ? (
         <>
           <p className="ba-time" id="ba-times">{longDate(`${day}T06:00:00Z`)}, Chennai time</p>
           <div className="ba-grid" role="group" aria-labelledby="ba-times">
-            {times!.filter((t) => dayKey(t) === day).map((t) => <button key={t} type="button" aria-pressed={t === time} onClick={() => { setTime(t); setNotice(""); }}>{clock(t)}</button>)}
+            {slots!.filter((s) => dayKey(s.start) === day).map(({ start: t, booked }) => booked
+              ? <button key={t} type="button" disabled>{clock(t)}<small>{t === old?.start ? "Your time" : "Booked"}</small></button>
+              : <button key={t} type="button" aria-pressed={t === time} onClick={() => { setTime(t); setNotice(""); }}>{clock(t)}</button>)}
           </div>
         </>
       ) : null}
       <div className="ba-go">
-        {seen.length ? <button type="button" className="btn" aria-disabled={busy || undefined} onClick={go}>{busy ? "Booking your call" : "Book this time"}</button> : times ? <Help className="btn">Message us on WhatsApp</Help> : null}
+        {free.size ? <button type="button" className="btn" aria-disabled={busy || undefined} onClick={go}>{busy ? "Booking your call" : "Book this time"}</button> : slots ? <Help className="btn">Message us on WhatsApp</Help> : null}
         {old ? <button type="button" className="ba-link" disabled={busy} onClick={onBack}>Go back</button> : <Link className="ba-link" href="/hospital-ads#audit-form">Go back</Link>}
       </div>
     </>

@@ -31,7 +31,7 @@ const which = (d: Drawer) => {
     case "call": return <CallDrawer key={`${d.lead}-${d.call}-${d.day}-${d.time}`} d={d} />;
     case "cancel": return <Cancel d={d} />;
     case "won": return <Won id={d.lead} />;
-    case "add": return <AddLead />;
+    case "add": return <AddLead call={d.call} />;
     case "mate": return <Mate />;
     case "mate-email": return <MateEmail name={d.name} />;
     case "me": return <Me />;
@@ -141,12 +141,13 @@ function CallDrawer({ d }: { d: Extract<Drawer, { k: "call" }> }) {
         <Head>{c ? "Change this call" : "Add a call"}</Head>
         {r ? <p>{r.lead.hospital}, {r.lead.name}{kind === "ads" ? `. ${TYPE_NAMES.ads}` : ""}{c || d.lead ? null : <button type="button" className="p-lnk" style={{ marginLeft: 8 }} onClick={() => setLead("")}>Someone else</button>}</p> : (
           <div className="p-fd" style={{ marginTop: 8 }}>
-            <label htmlFor="who">Who is it with?</label>
+            <span className="p-lb">Who is it with?</span>
+            <Btn onClick={() => open({ k: "add", call: { day: f.day || undefined, time: f.time || undefined } })}><Ic i="plus" s={18} />Someone new</Btn>
+            <label htmlFor="who" style={{ marginTop: 16 }}>Or someone in your leads</label>
             <select className="p-in" id="who" value="" onChange={(e) => (setLead(e.target.value), setWrong(""))}>
               <option value="">Choose a lead</option>
               {rows.filter((x) => !x.lost && !x.spam && !(liveCall(x) && !isOver(liveCall(x)!, now))).map((x) => <option key={x.id} value={x.id}>{x.lead.hospital}, {x.lead.name}{typeOf(x) === "ads" ? ` (${TYPE_NAMES.ads})` : ""}</option>)}
             </select>
-            <button type="button" className="p-lnk" style={{ marginTop: 10, minHeight: 44 }} onClick={() => open({ k: "add" })}>Not in the list? Add a lead</button>
           </div>
         )}
         {c ? <div className="p-now"><Ic i="clock" s={24} /><div><span className="p-mu p-sm">{past ? "It was" : "Now"}</span><br /><b>{dayName(c.start)}, {clock(c.start)}</b></div></div> : null}
@@ -184,6 +185,7 @@ function CallDrawer({ d }: { d: Extract<Drawer, { k: "call" }> }) {
             </div>
             <Choice label="How" value={f.how} set={(how) => set({ how })} all={HOWS.map((h) => [h, HOW_NAMES[h]])} />
             <Choice label="Who takes it" value={f.who} set={(who) => set({ who, time: f.day && f.time && blocked(settings, taken, { start: istTime(f.day, f.time), who, except: past ? "" : c?.id, now }) === "taken" ? "" : f.time })} all={settings.team.map((m) => [m.name, m.name])} />
+            {f.who !== settings.team[0].name ? <p className="p-mu p-sm" style={{ marginTop: 8 }}>Visitors can still book this time online, because their calls go to {settings.team[0].name}.</p> : null}
             <div className="p-fd"><label htmlFor="cn">Note for this call</label><textarea className="p-in" id="cn" rows={2} maxLength={1000} placeholder="Only your team sees this" value={f.note} onChange={(e) => set({ note: e.target.value })} />{kind === "ads" ? <p className="p-mu p-sm" style={{ marginTop: 5 }}>Totals only, no patient names.</p> : null}</div>
             {!c || moved || books ? <label className="p-ck" style={{ marginTop: 14 }}><input type="checkbox" checked={tell} onChange={(e) => setTell(e.target.checked)} />Tell {r?.lead.name ?? "them"} on WhatsApp</label> : null}
             {r && iso && tell && (moved || books) ? (
@@ -268,8 +270,8 @@ function Won({ id }: { id: string }) {
   );
 }
 
-function AddLead() {
-  const { send, shut, say, kind } = usePanel();
+function AddLead({ call }: { call?: { day?: string; time?: string } }) {
+  const { send, shut, say, kind, open } = usePanel();
   const router = useRouter();
   const [type, setType] = useState<LeadType>(kind || "website");
   const [f, setF] = useState<Record<string, string>>({ industry: "health" });
@@ -283,6 +285,7 @@ function AddLead() {
     if (got.same) return setSame(got.same);
     if (!got.ok) return setWrong({ field: got.field, text: got.error ?? "That wasn’t saved." });
     say(`${f.hospital} was added`);
+    if (call) return open({ k: "call", lead: got.added, ...call });
     shut();
     router.push(`/team/lead/${got.added}`);
   };
@@ -292,17 +295,17 @@ function AddLead() {
   return (
     <form style={{ display: "contents" }} noValidate onSubmit={(e) => (e.preventDefault(), go())}>
       <div className="p-bd">
-        <Head>Add a lead</Head>
-        <p>For someone who phoned or wrote to you.</p>
+        <Head>{call ? "Who is the call with?" : "Add a lead"}</Head>
+        <p>{!call ? "For someone who phoned or wrote to you." : call.day && call.time ? `Next, you confirm ${dayName(istTime(call.day, call.time))}, ${clock(istTime(call.day, call.time))}.` : "Next, you pick a time."}</p>
         <Choice label="Type" value={type} set={(t) => (setType(t), setSame(null))} all={[["website", TYPE_NAMES.website], ["ads", TYPE_NAMES.ads]]} />
         <div className="p-form">
           {box("hospital", type === "ads" ? "Hospital" : "Business", { autoFocus: true })}{box("name", "Person")}{box("phone", "Phone or WhatsApp", { inputMode: "tel" })}{box("email", "Email, if you have it", { inputMode: "email" })}{box("website", "Website, if they have one", { inputMode: "url" })}
           {type === "ads" ? null : <label>Industry<select className="p-in" value={f.industry} onChange={(e) => setF({ ...f, industry: e.target.value })}>{INDUSTRY_KEYS.map((k) => <option key={k} value={k}>{INDUSTRIES[k].option}</option>)}</select></label>}
         </div>
-        {same ? <div className="p-note" role="alert" style={{ marginTop: 18, marginBottom: 0 }}><span>This phone number is already saved for <b>{same.name}</b>.</span><Btn onClick={() => (shut(), router.push(`/team/lead/${same.id}`))}>Open it</Btn></div> : null}
+        {same ? <div className="p-note" role="alert" style={{ marginTop: 18, marginBottom: 0 }}><span>This phone number is already saved for <b>{same.name}</b>.</span>{call ? <Btn onClick={() => open({ k: "call", lead: same.id, ...call })}>Book for them</Btn> : <Btn onClick={() => (shut(), router.push(`/team/lead/${same.id}`))}>Open it</Btn>}</div> : null}
         <Wrong>{wrong && !wrong.field ? wrong.text : undefined}</Wrong>
       </div>
-      <div className="p-fo">{same ? <Btn look="k" disabled={busy} onClick={() => go(true)}>{busy ? "Saving…" : "Add anyway"}</Btn> : <Btn type="submit" look="k" disabled={busy}>{busy ? "Saving…" : "Add the lead"}</Btn>}<Btn onClick={shut}>Cancel</Btn></div>
+      <div className="p-fo">{same ? <Btn look="k" disabled={busy} onClick={() => go(true)}>{busy ? "Saving…" : "Add anyway"}</Btn> : <Btn type="submit" look="k" disabled={busy}>{busy ? "Saving…" : call ? "Next" : "Add the lead"}</Btn>}{call ? <Btn onClick={() => open({ k: "call", ...call })}>Back</Btn> : <Btn onClick={shut}>Cancel</Btn>}</div>
     </form>
   );
 }

@@ -24,6 +24,9 @@
 .ba-grid b { display: block; font-size: 22px; }
 .ba-grid button:hover { background: #E6F4EE; }
 .ba-grid button[aria-pressed=true] { background: var(--ink); border-color: var(--ink); color: #fff; }
+.ba-grid small { display: block; font-size: 14px; font-weight: 600; }
+.ba-grid button:disabled { background: #EEF3F0; border-color: #D3DED9; color: #566B62; cursor: default; }
+.ba-grid .full:not([aria-pressed=true]) { background: #EEF3F0; border-color: #D3DED9; color: #566B62; }
 .ba-go { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 26px; margin-top: 32px; }
 .ba-in .btn { min-height: 60px; padding: 0 28px; border-radius: 30px; font-size: 18px; }
 .ba-link { display: inline-flex; align-items: center; min-height: 48px; padding: 0; border: 0; background: none; color: #00573F; font-size: 17px; font-weight: 700; text-decoration: underline; text-underline-offset: 4px; cursor: pointer; }

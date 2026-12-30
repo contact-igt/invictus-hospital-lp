@@ -60,7 +60,7 @@ async function booking(cookie: string, body: object) {
 async function times(type = "ads", month = monday.slice(0, 7)) {
   forgetBusy();
   const res = await timesRoute(new Request(`http://localhost/api/booking?type=${type}&month=${month}`, { headers: { "x-forwarded-for": `10.7.0.${++ip}` } }));
-  return { status: res.status, ...(await res.json()) } as { status: number; times: string[]; error?: string };
+  return { status: res.status, ...(await res.json()) } as { status: number; times: string[]; booked?: string[]; error?: string };
 }
 const onDay = async (n: number) => (await times("ads", addDays(monday, n).slice(0, 7))).times.filter((t) => dayKey(t) === addDays(monday, n));
 const mine = async (cookie: string) => (await (await mineRoute(new Request("http://localhost/x", { headers: { cookie } }))).json()).booked;
@@ -114,6 +114,23 @@ test("booking: one event with a Meet link, an invitation without our notes, and 
   assert.equal(google.events.size, 1);
   const ics = (await (await calendarRoute(new Request("http://localhost/x?type=ads", { headers: { cookie } }))).text()).replace(/\r\n /g, "");
   assert.ok(ics.includes("meet.google.com/abc-defg-hij"));
+});
+
+test("a time with a real call shows as booked, and the owner's own events are only left out", async () => {
+  const cookie = await form(), start = at(0, "11:30"), month = monday.slice(0, 7);
+  busy("private", {});
+  assert.deepEqual((await times()).booked, [], "a private event is not a customer");
+  await booking(cookie, { start });
+  const got = await times();
+  assert.deepEqual([got.booked, got.times.includes(start), got.times.includes(at(0, "12:00"))], [[start], false, false]);
+  assert.equal((await times("website", month)).booked, undefined);
+  const other = await form({ email: "b@example.com", phone: "9876500001" });
+  assert.equal((await booking(other, { start })).error, "taken");
+  await booking(cookie, { start: at(0, "15:00"), move: true });
+  assert.deepEqual((await times()).booked, [at(0, "15:00")]);
+  const r = (await Promise.all((await leadRows()).map((l) => readLead(l.id)))).find((l) => liveCall(l!))!, c = liveCall(r)!;
+  assert.equal(await panel({ do: "change", id: r.id, change: { do: "cancel", call: c.id, rev: c.rev, reason: "They asked", tell: false } }), 200);
+  assert.deepEqual((await times()).booked, []);
 });
 
 test("two visitors want the same time at the same moment: one gets it", async () => {
@@ -181,6 +198,15 @@ test("a call the team adds by hand takes its time, and its guest isn't emailed b
   assert.equal(await panel({ do: "change", id: r.id, change: { do: "book", start: at(0, "11:30"), how: "meet", who: "Sushil", note: "", tell: false } }), 200);
   assert.deepEqual([google.live()[0].attendees, google.told], [undefined, []]);
   assert.ok(!(await onDay(0)).includes(at(0, "11:30")));
+});
+
+test("someone new who phones: added and booked in the panel, and visitors see the time as booked", async () => {
+  const add = await panelRoute(new Request("http://localhost/api/team/panel", { method: "POST", body: JSON.stringify({ do: "add", type: "website", hospital: "Phone Dental", name: "Ravi", phone: "9876500009", email: "", website: "", industry: "health" }), headers: { "content-type": "application/json", cookie: `${TEAM_COOKIE}=${newSession()}; invictus_me=Sushil` } }));
+  const { added } = await add.json(), start = at(0, "11:30");
+  assert.equal(await panel({ do: "change", id: added, change: { do: "book", start, how: "phone", who: "Sushil", note: "", tell: false } }), 200);
+  const got = await times();
+  assert.deepEqual([google.live().length, google.told, got.booked, got.times.includes(start)], [1, [], [start], false]);
+  assert.equal((await booking(await form(), { start })).error, "taken");
 });
 
 test("a teammate with an address is invited to the calls they take, and told of every change", async () => {

@@ -8,7 +8,8 @@ export type Drawer =
   | { k: "call"; lead?: string; call?: string; day?: string; time?: string }
   | { k: "cancel"; lead: string; call: string }
   | { k: "won"; lead: string }
-  | { k: "add" } | { k: "mate" } | { k: "mate-email"; name: string } | { k: "me" }
+  /** With `call`, the next step is booking a call for the new lead, at the time that was already picked. */
+  | { k: "add"; call?: { day?: string; time?: string } } | { k: "mate" } | { k: "mate-email"; name: string } | { k: "me" }
   | { k: "connect"; what: "mail" | "calendly" | "google" | "store" };
 type Toast = { text: string; undo?: { lead: string; id: string }; link?: { text: string; href: string; done: () => void }; bad?: boolean };
 export type Answer = { ok: boolean; error?: string; newer?: boolean; field?: string; same?: { id: string; name: string }; added?: string; undo?: { lead: string; id: string } };
